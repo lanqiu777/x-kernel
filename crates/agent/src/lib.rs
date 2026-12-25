@@ -1,0 +1,37 @@
+//! Bounded, message-driven teams. One scheduler owns all state transitions.
+#![forbid(unsafe_code)]
+mod scheduler;
+mod state;
+mod store;
+
+use anyhow::Result;
+use async_trait::async_trait;
+pub use scheduler::{Handle, Team};
+pub use state::{Action, Agent, Child, Control, Id, Limits, Message, Snapshot, Status};
+use std::sync::Arc;
+pub use store::{Checkpoint, JsonFile, Memory};
+use x_kernel::{Context, Manifest, Plugin};
+
+/// The supplied snapshot contains only the current agent. New messages stay
+/// queued until its next step. A step can be retried after a crash.
+#[async_trait]
+pub trait Driver: Send + Sync + 'static {
+    async fn step(&self, agent: Agent) -> Result<Action>;
+}
+
+#[derive(Clone)]
+pub struct Runtime {
+    pub driver: Arc<dyn Driver>,
+    pub limits: Limits,
+}
+
+#[async_trait]
+impl Plugin for Runtime {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("team").provides::<Runtime>()
+    }
+    async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
+        self.limits.validate()?;
+        ctx.provide(self.clone())
+    }
+}

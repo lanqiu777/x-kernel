@@ -1,0 +1,16 @@
+[package]
+name = "x-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+x-kernel.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+x-agent.workspace = true
+x-model.workspace = true
+x-tools.workspace = true

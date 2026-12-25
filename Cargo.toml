@@ -10,3 +10,21 @@ anyhow = "1"
 async-trait = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.dependencies]
+x-kernel = { path = "." }
+x-agent = { path = "crates/agent" }
+x-model = { path = "crates/model" }
+x-tools = { path = "crates/tools" }
+anyhow = "1"
+async-trait = "0.1"
+tokio = { version = "1", features = ["macros","rt-multi-thread","sync","time","process","io-util","io-std","fs","net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls","json","stream"] }

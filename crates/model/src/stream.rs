@@ -1,0 +1,180 @@
+//! Decode SSE independently of HTTP packet and UTF-8 boundaries.
+use crate::{Protocol, Reply, Update};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub struct Decoder {
+    protocol: Protocol,
+    buffer: Vec<u8>,
+    lines: Vec<String>,
+    body: Value,
+    parts: BTreeMap<u64, Value>,
+    args: BTreeMap<u64, String>,
+    done: bool,
+}
+
+fn append(v: &mut Value, s: &Value) {
+    if let Some(next) = s.as_str() {
+        *v = json!(format!("{}{next}", v.as_str().unwrap_or_default()));
+    }
+}
+
+impl Decoder {
+    pub fn new(protocol: Protocol) -> Self {
+        let body = match protocol {
+            Protocol::Chat => json!({"choices":[{"message":{"role":"assistant"}}]}),
+            Protocol::Gemini => json!({"candidates":[{"content":{"role":"model","parts":[]}}]}),
+            _ => json!({}),
+        };
+        Self {
+            protocol,
+            body,
+            buffer: vec![],
+            lines: vec![],
+            parts: BTreeMap::new(),
+            args: BTreeMap::new(),
+            done: false,
+        }
+    }
+    pub fn push(&mut self, bytes: &[u8], emit: &mut dyn FnMut(Update)) -> Result<()> {
+        for b in bytes {
+            if *b != b'\n' {
+                self.buffer.push(*b);
+                continue;
+            }
+            let data = std::mem::take(&mut self.buffer);
+            let line = std::str::from_utf8(&data)?.trim_end_matches('\r');
+            if line.is_empty() && !self.lines.is_empty() {
+                let raw = std::mem::take(&mut self.lines).join("\n");
+                if raw == "[DONE]" {
+                    continue;
+                }
+                let v: Value = serde_json::from_str(&raw)?;
+                self.consume(v, emit)?;
+            } else if let Some(s) = line.strip_prefix("data:") {
+                self.lines.push(s.trim_start().to_owned());
+            }
+        }
+        Ok(())
+    }
+    fn consume(&mut self, v: Value, emit: &mut dyn FnMut(Update)) -> Result<()> {
+        ensure!(v["error"].is_null(), "provider stream error");
+        let text = |s: &Value, emit: &mut dyn FnMut(Update)| {
+            if let Some(s) = s.as_str() {
+                emit(Update::Text(s.into()));
+            }
+        };
+        match self.protocol {
+            Protocol::Responses => match v["type"].as_str() {
+                Some("response.output_text.delta") => text(&v["delta"], emit),
+                Some("response.completed") => {
+                    self.body = v["response"].clone();
+                    self.done = true;
+                }
+                Some("response.failed" | "response.incomplete" | "error") => {
+                    anyhow::bail!("response interrupted")
+                }
+                _ => (),
+            },
+            Protocol::Chat => {
+                let c = &v["choices"][0];
+                let d = &c["delta"];
+                text(&d["content"], emit);
+                let msg = &mut self.body["choices"][0]["message"];
+                for k in ["content", "reasoning_content"] {
+                    append(&mut msg[k], &d[k]);
+                }
+                for call in d["tool_calls"].as_array().into_iter().flatten() {
+                    let slot = self
+                        .parts
+                        .entry(call["index"].as_u64().context("missing call index")?)
+                        .or_insert_with(|| json!({"type":"function","function":{}}));
+                    append(&mut slot["id"], &call["id"]);
+                    for k in ["name", "arguments"] {
+                        append(&mut slot["function"][k], &call["function"][k]);
+                    }
+                }
+                if !c["finish_reason"].is_null() {
+                    self.body["choices"][0]["finish_reason"] = c["finish_reason"].clone();
+                    self.done = true;
+                }
+                if !v["usage"].is_null() {
+                    self.body["usage"] = v["usage"].clone();
+                }
+            }
+            Protocol::Messages => {
+                let idx = v["index"].as_u64().unwrap_or_default();
+                match v["type"].as_str() {
+                    Some("message_start") => self.body = v["message"].clone(),
+                    Some("content_block_start") => {
+                        self.parts.insert(idx, v["content_block"].clone());
+                    }
+                    Some("content_block_delta") => {
+                        let d = &v["delta"];
+                        let block = self.parts.get_mut(&idx).context("unopened block")?;
+                        text(&d["text"], emit);
+                        for key in ["text", "thinking", "signature"] {
+                            if d.get(key).is_some() {
+                                append(&mut block[key], &d[key]);
+                            }
+                        }
+                        if let Some(fragment) = d["partial_json"].as_str() {
+                            self.args.entry(idx).or_default().push_str(fragment);
+                        }
+                    }
+                    Some("content_block_stop") => {
+                        if let Some(raw) = self.args.remove(&idx) {
+                            self.parts.get_mut(&idx).context("unknown block")?["input"] =
+                                serde_json::from_str(&raw)?;
+                        }
+                    }
+                    Some("message_delta") => {
+                        self.body["stop_reason"] = v["delta"]["stop_reason"].clone();
+                        if let Some(usage) = v["usage"].as_object() {
+                            for (k, n) in usage {
+                                self.body["usage"][k] = n.clone();
+                            }
+                        }
+                    }
+                    Some("message_stop") => self.done = true,
+                    _ => (),
+                }
+            }
+            Protocol::Gemini => {
+                let c = &v["candidates"][0];
+                for part in c["content"]["parts"].as_array().into_iter().flatten() {
+                    if part["thought"] != true {
+                        text(&part["text"], emit);
+                    }
+                    self.body["candidates"][0]["content"]["parts"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(part.clone());
+                }
+                if !c["finishReason"].is_null() {
+                    self.body["candidates"][0]["finishReason"] = c["finishReason"].clone();
+                    self.done = true;
+                }
+                if !v["usageMetadata"].is_null() {
+                    self.body["usageMetadata"] = v["usageMetadata"].clone();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<Reply> {
+        self.push(b"\n\n", &mut |_| {})?;
+        ensure!(self.done && self.args.is_empty(), "truncated stream");
+        let parts = Value::Array(self.parts.into_values().collect());
+        match self.protocol {
+            Protocol::Chat if parts != json!([]) => {
+                self.body["choices"][0]["message"]["tool_calls"] = parts
+            }
+            Protocol::Messages => self.body["content"] = parts,
+            _ => (),
+        }
+        self.protocol.parse(self.body)
+    }
+}

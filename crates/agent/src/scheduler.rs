@@ -1,0 +1,141 @@
+use crate::{Checkpoint, Control, Id, Runtime, Snapshot, Status};
+use anyhow::{Result, anyhow};
+use std::{collections::HashMap, time::Duration};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+};
+use tokio_util::sync::CancellationToken;
+
+type Command = (Control, oneshot::Sender<Result<()>>);
+
+#[derive(Clone)]
+pub struct Handle {
+    tx: mpsc::Sender<Command>,
+    updates: watch::Receiver<Snapshot>,
+}
+impl Handle {
+    pub async fn send(&self, control: Control) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send((control, tx))
+            .await
+            .map_err(|_| anyhow!("run closed"))?;
+        rx.await?
+    }
+    pub fn subscribe(&self) -> watch::Receiver<Snapshot> {
+        self.updates.clone()
+    }
+}
+
+pub struct Team {
+    runtime: Runtime,
+    state: Snapshot,
+    rx: mpsc::Receiver<Command>,
+    updates: watch::Sender<Snapshot>,
+}
+impl Runtime {
+    pub fn team(&self, state: Snapshot) -> Result<(Team, Handle)> {
+        state.validate(self.limits)?;
+        let (tx, rx) = mpsc::channel(64);
+        let (updates, watch) = watch::channel(state.clone());
+        Ok((
+            Team {
+                runtime: self.clone(),
+                state,
+                rx,
+                updates,
+            },
+            Handle { tx, updates: watch },
+        ))
+    }
+}
+
+impl Team {
+    /// The scheduler is the single writer. Never await a driver while holding
+    /// a concurrency slot needed by its children. Dropping run aborts all jobs.
+    pub async fn run(mut self, store: &dyn Checkpoint) -> Result<Snapshot> {
+        let l = self.runtime.limits;
+        let mut jobs = JoinSet::new();
+        let mut active: HashMap<Id, CancellationToken> = HashMap::new();
+        let mut open = true;
+        let mut ack: Option<(oneshot::Sender<Result<()>>, Result<()>)> = None;
+        loop {
+            let mut launch = vec![];
+            let mut ready: Vec<_> = self
+                .state
+                .agents
+                .values()
+                .filter(|a| !a.paused && a.status == Status::Ready && !active.contains_key(&a.id))
+                .map(|a| (a.turns, a.id))
+                .collect();
+            ready.sort_unstable();
+            for (_, id) in ready.into_iter().take(l.parallel - active.len()) {
+                if self.state.steps >= l.steps {
+                    self.state
+                        .settle(id, Status::Failed("step budget exhausted".into()));
+                    continue;
+                }
+                self.state.steps += 1;
+                launch.push(self.state.agents[&id].clone());
+            }
+            store.save(&self.state).await?;
+            self.updates.send_replace(self.state.clone());
+            if let Some((tx, result)) = ack.take() {
+                let _ = tx.send(result);
+            }
+            for agent in launch {
+                let driver = self.runtime.driver.clone();
+                let token = CancellationToken::new();
+                let id = agent.id;
+                active.insert(id, token.clone());
+                jobs.spawn(async move{
+                    let n=agent.inbox.len();
+                    let out=tokio::select!{
+                        biased;
+                        _=token.cancelled()=>Err(anyhow!("cancelled")),
+                        v=tokio::time::timeout(Duration::from_millis(l.timeout_ms),driver.step(agent))=>
+                            v.unwrap_or_else(|_|Err(anyhow!("step timed out"))),
+                    };
+                    (id,n,out)
+                });
+            }
+            if jobs.is_empty() {
+                if self.state.complete() {
+                    break;
+                }
+                if self
+                    .state
+                    .agents
+                    .values()
+                    .any(|a| a.status == Status::Ready && !a.paused)
+                {
+                    continue;
+                }
+                if !open {
+                    break;
+                }
+            }
+            tokio::select! {
+                msg=self.rx.recv(),if open=>{
+                    if let Some((command,tx))=msg{
+                        let result=self.state.control(command,l);
+                        for (id,token) in &active{
+                            if self.state.agents[id].status.terminal(){token.cancel();}
+                        }
+                        ack=Some((tx,result));
+                    }else{open=false;}
+                }
+                Some(job)=jobs.join_next(),if !jobs.is_empty()=>{
+                    let (id,n,out)=job?;
+                    active.remove(&id);
+                    if self.state.agents[&id].status.terminal(){continue;}
+                    if let Err(e)=out.and_then(|action|self.state.commit(id,n,action,l)){
+                        self.state.settle(id,Status::Failed(format!("{e:#}")));
+                    }
+                }
+            }
+        }
+        Ok(self.state)
+    }
+}
