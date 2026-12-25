@@ -119,6 +119,8 @@ impl Protocol {
             );
         }
         Ok(Reply {
+            protocol: self,
+            origin: None,
             text,
             calls,
             usage: usage.clone(),

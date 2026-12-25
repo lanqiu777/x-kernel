@@ -22,6 +22,7 @@ class Model(BaseHTTPRequestHandler):
         messages = req["messages"]
         assert "retain source references" in messages[0]["content"]
         task = json.loads(messages[1]["content"])
+        assert req["model"] == ("local" if task["task"] == "team" else "worker")
         if task["inbox"]:
             assert len(task["inbox"]) == 2
             assert all("Done" in m["Child"][1] for m in task["inbox"])
@@ -56,6 +57,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         profile = json.loads((ROOT / "profiles/chat.json").read_text())
         profile["model"].update(deepseek=True, endpoint=f"http://127.0.0.1:{server.server_port}/chat")
+        profile["worker"] = dict(profile["model"], model="worker")
         profile.update(skill_root=str(ROOT / "fixtures/skills"), skills=["summary"],
                        allow=["fixture__echo"], servers=[{
                            "name": "fixture", "executable": sys.executable,
@@ -67,6 +69,7 @@ def main():
         cli = ROOT / "target/debug/x-app"
         env = dict(os.environ)
         env.pop("X_KERNEL_API_KEY", None)
+        env.pop("X_KERNEL_WORKER_KEY", None)
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
         for subcommand in (["run", path, checkpoint, "team"], ["resume", path, checkpoint]):
             result = subprocess.run([cli, *subcommand], check=True, text=True, env=env,

@@ -3,11 +3,20 @@ use async_trait::async_trait;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 use x_agent::{Action, Agent, Child, Driver};
+use x_kernel::Event;
 use x_model::{Model, Options, Request, Tool, Turn};
 use x_tools::Registry;
 
+pub struct StreamEvent {
+    pub agent: x_agent::Id,
+    pub round: usize,
+    pub update: x_model::Update,
+}
+
 pub struct ModelDriver {
     pub model: Arc<dyn Model>,
+    pub worker: Option<Arc<dyn Model>>,
+    pub stream: Arc<Event<StreamEvent>>,
     pub tools: Arc<Registry>,
     pub instructions: String,
     pub options: Options,
@@ -35,8 +44,16 @@ impl Driver for ModelDriver {
             "reserved tool name"
         );
         if allow_fork {
-            tools.push(Tool{name:"delegate".into(),description:"Assign independent tasks to children and wait for results. Use alone.".into(),
-                schema:json!({"type":"object","properties":{"tasks":{"type":"array","items":{"type":"string"}}},"required":["tasks"],"additionalProperties":false})});
+            tools.push(Tool {
+                name: "delegate".into(),
+                description:
+                    "Assign independent tasks to children and wait for results. Use alone.".into(),
+                schema: json!({
+                    "type":"object",
+                    "properties":{"tasks":{"type":"array","items":{"type":"string"}}},
+                    "required":["tasks"], "additionalProperties":false
+                }),
+            });
         }
         let mut request = Request {
             instructions: self.instructions.clone(),
@@ -46,8 +63,21 @@ impl Driver for ModelDriver {
             tools,
             ..Default::default()
         };
+        let model = if agent.depth == 0 {
+            &self.model
+        } else {
+            self.worker.as_ref().unwrap_or(&self.model)
+        };
         for round in 0..self.max_calls {
-            let reply = self.model.generate(&request, &mut |_| {}).await?;
+            let reply = model
+                .generate(&request, &mut |update| {
+                    self.stream.emit(&StreamEvent {
+                        agent: agent.id,
+                        round,
+                        update,
+                    })
+                })
+                .await?;
             if reply.calls.is_empty() {
                 return Ok(Action::Finish(reply.text));
             }

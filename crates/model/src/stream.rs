@@ -16,7 +16,11 @@ pub struct Decoder {
 
 fn append(v: &mut Value, s: &Value) {
     if let Some(next) = s.as_str() {
-        *v = json!(format!("{}{next}", v.as_str().unwrap_or_default()));
+        if let Value::String(buf) = v {
+            buf.push_str(next);
+        } else {
+            *v = Value::String(next.into());
+        }
     }
 }
 
@@ -83,7 +87,9 @@ impl Decoder {
                 text(&d["content"], emit);
                 let msg = &mut self.body["choices"][0]["message"];
                 for k in ["content", "reasoning_content"] {
-                    append(&mut msg[k], &d[k]);
+                    if d[k].is_string() {
+                        append(&mut msg[k], &d[k]);
+                    }
                 }
                 for call in d["tool_calls"].as_array().into_iter().flatten() {
                     let slot = self
@@ -106,8 +112,15 @@ impl Decoder {
             Protocol::Messages => {
                 let idx = v["index"].as_u64().unwrap_or_default();
                 match v["type"].as_str() {
-                    Some("message_start") => self.body = v["message"].clone(),
+                    Some("message_start") => {
+                        ensure!(v["message"].is_object(), "invalid message start");
+                        self.body = v["message"].clone();
+                    }
                     Some("content_block_start") => {
+                        ensure!(
+                            v["content_block"].is_object() && !self.parts.contains_key(&idx),
+                            "invalid content block"
+                        );
                         self.parts.insert(idx, v["content_block"].clone());
                     }
                     Some("content_block_delta") => {

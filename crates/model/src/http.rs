@@ -12,6 +12,9 @@ pub struct Client {
     key: String,
 }
 impl Client {
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
     /// Endpoint is a full URL. Gemini templates may use {model} and {method}.
     pub fn new(profile: Profile, key: String) -> Result<Self> {
         let http = Http::builder()
@@ -74,7 +77,7 @@ impl Model for Client {
                 data.extend_from_slice(&bytes);
             }
         }
-        let reply = if r.options.stream {
+        let mut reply = if r.options.stream {
             decoder.push(b"\n\n", emit)?;
             decoder.finish()?
         } else {
@@ -82,6 +85,7 @@ impl Model for Client {
             emit(Update::Text(reply.text.clone()));
             reply
         };
+        reply.origin = Some((p.endpoint.clone(), p.model.clone()));
         emit(Update::Complete);
         Ok(reply)
     }

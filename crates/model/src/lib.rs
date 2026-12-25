@@ -3,6 +3,8 @@
 mod compile;
 mod http;
 mod parse;
+mod registry;
+pub use registry::Models;
 mod stream;
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
@@ -67,6 +69,9 @@ pub struct Call {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reply {
+    protocol: Protocol,
+    #[serde(skip)]
+    origin: Option<(String, String)>,
     pub text: String,
     pub calls: Vec<Call>,
     pub usage: Value,
@@ -79,6 +84,20 @@ pub struct Reply {
 pub struct Turn {
     pub reply: Reply,
     pub results: Vec<Value>,
+}
+impl Reply {
+    /// Create a vendor-neutral text reply for custom drivers.
+    pub fn text(protocol: Protocol, text: String) -> Self {
+        Self {
+            protocol,
+            origin: None,
+            text,
+            calls: vec![],
+            usage: Value::Null,
+            response_id: None,
+            native: vec![],
+        }
+    }
 }
 impl Turn {
     pub fn new(reply: Reply, results: Vec<Value>) -> Result<Self> {

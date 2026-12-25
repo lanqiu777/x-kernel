@@ -89,15 +89,15 @@ impl Team {
                 let token = CancellationToken::new();
                 let id = agent.id;
                 active.insert(id, token.clone());
-                jobs.spawn(async move{
-                    let n=agent.inbox.len();
-                    let out=tokio::select!{
+                jobs.spawn(async move {
+                    let n = agent.inbox.len();
+                    let out = tokio::select! {
                         biased;
-                        _=token.cancelled()=>Err(anyhow!("cancelled")),
-                        v=tokio::time::timeout(Duration::from_millis(l.timeout_ms),driver.step(agent))=>
+                        _ = token.cancelled() => Err(anyhow!("cancelled")),
+                        v = tokio::time::timeout(Duration::from_millis(l.timeout_ms), driver.step(agent)) =>
                             v.unwrap_or_else(|_|Err(anyhow!("step timed out"))),
                     };
-                    (id,n,out)
+                    (id, n, out)
                 });
             }
             if jobs.is_empty() {
@@ -117,21 +117,22 @@ impl Team {
                 }
             }
             tokio::select! {
-                msg=self.rx.recv(),if open=>{
-                    if let Some((command,tx))=msg{
-                        let result=self.state.control(command,l);
-                        for (id,token) in &active{
-                            if self.state.agents[id].status.terminal(){token.cancel();}
+                biased;
+                msg = self.rx.recv(), if open => {
+                    if let Some((command, tx)) = msg {
+                        let result = self.state.control(command, l);
+                        for (id, token) in &active {
+                            if self.state.agents[id].status.terminal() { token.cancel(); }
                         }
-                        ack=Some((tx,result));
-                    }else{open=false;}
+                        ack = Some((tx, result));
+                    } else { open = false; }
                 }
-                Some(job)=jobs.join_next(),if !jobs.is_empty()=>{
-                    let (id,n,out)=job?;
+                Some(job) = jobs.join_next(), if !jobs.is_empty() => {
+                    let (id, n, out) = job?;
                     active.remove(&id);
-                    if self.state.agents[&id].status.terminal(){continue;}
-                    if let Err(e)=out.and_then(|action|self.state.commit(id,n,action,l)){
-                        self.state.settle(id,Status::Failed(format!("{e:#}")));
+                    if self.state.agents[&id].status.terminal() { continue; }
+                    if let Err(e) = out.and_then(|action| self.state.commit(id, n, action, l)) {
+                        self.state.settle(id, Status::Failed(format!("{e:#}")));
                     }
                 }
             }

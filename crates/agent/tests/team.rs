@@ -100,3 +100,75 @@ async fn invalid_fork_does_not_partially_create_children() -> Result<()> {
     assert!(matches!(s.agents[&1].status, Status::Failed(_)));
     Ok(())
 }
+
+struct Parallel(Barrier);
+#[async_trait]
+impl Driver for Parallel {
+    async fn step(&self, a: Agent) -> Result<Action> {
+        if a.depth == 1 {
+            self.0.wait().await;
+        }
+        Family(false).step(a).await
+    }
+}
+#[tokio::test]
+async fn siblings_make_concurrent_progress() -> Result<()> {
+    let mut rt = runtime(Parallel(Barrier::new(2)));
+    rt.limits.parallel = 2;
+    rt.limits.timeout_ms = 1000;
+    let (team, _) = rt.team(Snapshot::new("root"))?;
+    let s = team.run(&Memory).await?;
+    assert!(
+        s.agents
+            .values()
+            .all(|a| matches!(a.status, Status::Done(_)))
+    );
+    Ok(())
+}
+
+struct Chat;
+#[async_trait]
+impl Driver for Chat {
+    async fn step(&self, a: Agent) -> Result<Action> {
+        match (a.id, a.turns) {
+            (2, 0) => Ok(Action::Wait),
+            (2, _) => {
+                assert_eq!(a.inbox, [Message::Peer(3, "ping".into())]);
+                Ok(Action::Finish("pong".into()))
+            }
+            (3, 0) => Ok(Action::Send(2, "ping".into())),
+            _ => Family(false).step(a).await,
+        }
+    }
+}
+#[tokio::test]
+async fn message_wakes_waiter_without_an_extra_slot() -> Result<()> {
+    let (team, _) = runtime(Chat).team(Snapshot::new("root"))?;
+    let s = team.run(&Memory).await?;
+    assert!(s.complete());
+    assert_eq!(s.agents[&2].status, Status::Done("pong".into()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn global_budget_settles_every_agent() -> Result<()> {
+    let mut rt = runtime(Family(false));
+    rt.limits.steps = 1;
+    let (team, _) = rt.team(Snapshot::new("root"))?;
+    let s = team.run(&Memory).await?;
+    assert!(s.complete());
+    assert_eq!(s.steps, 1);
+    assert!(
+        s.agents
+            .values()
+            .all(|a| matches!(a.status, Status::Failed(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_inconsistent_snapshots() {
+    let mut state = Snapshot::new("bad");
+    state.agents.get_mut(&1).unwrap().parent = Some(1);
+    assert!(runtime(Chat).team(state).is_err());
+}

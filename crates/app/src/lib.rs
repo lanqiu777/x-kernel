@@ -3,18 +3,19 @@
 mod driver;
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
-pub use driver::ModelDriver;
+pub use driver::{ModelDriver, StreamEvent};
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc};
 use x_agent::{Limits, Runtime};
-use x_kernel::{Context, Kernel, Manifest, Plugin};
-use x_model::{Client, Options, Profile};
+use x_kernel::{Context, Event, Kernel, Manifest, Plugin};
+use x_model::{Client, Models, Options, Profile, Request};
 use x_tools::{Registry, ServerConfig, Skills, Tools};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub model: Profile,
+    pub worker: Option<Profile>,
     #[serde(default)]
     pub options: Options,
     #[serde(default)]
@@ -47,6 +48,26 @@ impl Config {
             (1..=64).contains(&self.max_calls),
             "max_calls outside 1..64"
         );
+        let mut models = Models::default();
+        let preflight = |profile: &Profile| -> Result<()> {
+            profile.compile(&Request {
+                options: self.options.clone(),
+                ..Default::default()
+            })?;
+            ensure!(
+                profile.tools || (!self.delegate && self.allow.is_empty()),
+                "tool use is disabled on {}",
+                profile.model
+            );
+            Ok(())
+        };
+        preflight(&self.model)?;
+        if let Some(worker) = self.worker {
+            preflight(&worker)?;
+            let key = std::env::var("X_KERNEL_WORKER_KEY").unwrap_or_default();
+            models.insert("worker", Client::new(worker, key)?)?;
+        }
+        models.insert("root", Client::new(self.model, key)?)?;
         let mut instructions = self.instructions;
         if !self.skills.is_empty() {
             let skills = Skills::discover(
@@ -67,10 +88,7 @@ impl Config {
             delegate: self.delegate,
             limits: self.limits,
         };
-        let mut plugins: Vec<Box<dyn Plugin>> = vec![
-            Box::new(Tools(self.allow)),
-            Box::new(Client::new(self.model, key)?),
-        ];
+        let mut plugins: Vec<Box<dyn Plugin>> = vec![Box::new(Tools(self.allow)), Box::new(models)];
         plugins.extend(
             self.servers
                 .into_iter()
@@ -91,13 +109,22 @@ struct Loop {
 impl Plugin for Loop {
     fn manifest(&self) -> Manifest {
         Manifest::new("model-loop")
-            .requires::<Client>()
+            .requires::<Models>()
             .requires::<Registry>()
             .provides::<Runtime>()
+            .provides::<Arc<Event<StreamEvent>>>()
     }
     async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
+        let stream = Arc::new(Event::default());
+        ctx.provide(stream.clone())?;
+        let models = ctx.require::<Models>()?;
         let driver = ModelDriver {
-            model: ctx.require::<Client>()?,
+            model: models.get("root")?,
+            worker: models
+                .get("worker")
+                .ok()
+                .map(|w| w as Arc<dyn x_model::Model>),
+            stream,
             tools: ctx.require::<Registry>()?,
             instructions: self.instructions.clone(),
             options: self.options.clone(),

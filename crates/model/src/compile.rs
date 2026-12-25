@@ -20,6 +20,18 @@ impl Profile {
             !self.continuation || (self.protocol == Responses && !self.deepseek),
             "server state unavailable"
         );
+        for turn in &r.turns {
+            ensure!(
+                turn.reply.protocol == self.protocol,
+                "cannot replay across protocols"
+            );
+            if let Some((endpoint, model)) = &turn.reply.origin {
+                ensure!(
+                    endpoint == &self.endpoint && model == &self.model,
+                    "replay belongs to a different endpoint or model"
+                );
+            }
+        }
         let limit = opts.max_tokens.unwrap_or(4096);
         ensure!(limit > 0, "empty token budget");
         let mut body = json!({"model":self.model,"stream":opts.stream});
@@ -62,15 +74,23 @@ impl Profile {
             ensure!(self.reasoning.contains(e), "unsupported effort {e}");
             match self.protocol {
                 Chat => {
-                    if self.deepseek {
-                        body["thinking"] = json!({"type":"enabled"});
+                    if self.deepseek && e == "none" {
+                        body["thinking"] = json!({"type":"disabled"});
+                    } else {
+                        if self.deepseek {
+                            body["thinking"] = json!({"type":"enabled"});
+                        }
+                        body["reasoning_effort"] = json!(e);
                     }
-                    body["reasoning_effort"] = json!(e)
                 }
                 Responses => body["reasoning"] = json!({"effort":e}),
                 Messages => {
-                    body["thinking"] = json!({"type":"adaptive"});
-                    body["output_config"] = json!({"effort":e});
+                    if e == "none" {
+                        body["thinking"] = json!({"type":"disabled"});
+                    } else {
+                        body["thinking"] = json!({"type":"adaptive"});
+                        body["output_config"] = json!({"effort":e});
+                    }
                 }
                 Gemini => {
                     body["generationConfig"]["thinkingConfig"] =
@@ -78,15 +98,22 @@ impl Profile {
                 }
             }
         }
-        let mut tools:Vec<Value>=r.tools.iter().map(|t|{
-            let def=json!({"name":t.name,"description":t.description,"parameters":t.schema});
-            match self.protocol{
-                Chat=>json!({"type":"function","function":def}),
-                Responses=>json!({"type":"function","name":t.name,"description":t.description,"parameters":t.schema,"strict":false}),
-                Messages=>json!({"name":t.name,"description":t.description,"input_schema":t.schema}),
-                Gemini=>def,
-            }
-        }).collect();
+        let mut tools = Vec::new();
+        for t in &r.tools {
+            let def = json!({"name":t.name,"description":t.description,"parameters":t.schema});
+            let tool = match self.protocol {
+                Chat => json!({"type":"function","function":def}),
+                Responses => json!({
+                    "type":"function","name":t.name,"description":t.description,
+                    "parameters":t.schema,"strict":false
+                }),
+                Messages => {
+                    json!({"name":t.name,"description":t.description,"input_schema":t.schema})
+                }
+                Gemini => def,
+            };
+            tools.push(tool);
+        }
         if opts.search {
             tools.push(json!({"type":"web_search"}));
         }

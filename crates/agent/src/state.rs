@@ -137,6 +137,14 @@ impl Snapshot {
                 id == i as Id + 1 && id == a.id && a.depth <= l.depth,
                 "invalid agent identity"
             );
+            ensure!(
+                a.turns <= self.steps && a.inbox.len() <= l.inbox.saturating_add(l.agents),
+                "invalid counters or mailbox"
+            );
+            ensure!(
+                a.status != Status::Joining || self.live_children(id),
+                "join with no live child"
+            );
             if let Some(parent) = a.parent {
                 ensure!(
                     parent < id

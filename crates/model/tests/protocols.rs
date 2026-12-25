@@ -143,3 +143,32 @@ fn unsupported_settings_and_truncation_fail_closed() {
             .is_err()
     );
 }
+
+#[test]
+fn selection_preserves_required_capabilities() -> Result<()> {
+    let mut models = Models::default();
+    let mut a = profile(Protocol::Chat);
+    a.streaming = false;
+    models.insert("offline", Client::new(a, String::new())?)?;
+    let mut b = profile(Protocol::Responses);
+    b.web_search = true;
+    models.insert("search", Client::new(b, String::new())?)?;
+    let mut request = Request::default();
+    request.options.stream = true;
+    request.options.search = true;
+    assert!(models.select(&["offline"], &request).is_err());
+    let selected = models.select(&["offline", "search"], &request)?;
+    assert_eq!(selected.profile().protocol, Protocol::Responses);
+    Ok(())
+}
+
+#[test]
+fn foreign_native_records_are_rejected() -> Result<()> {
+    let reply=Protocol::Chat.parse(json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"text"}}]}))?;
+    let request = Request {
+        turns: vec![Turn::new(reply, vec![])?],
+        ..Default::default()
+    };
+    assert!(profile(Protocol::Gemini).compile(&request).is_err());
+    Ok(())
+}

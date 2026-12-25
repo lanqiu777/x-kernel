@@ -14,6 +14,13 @@ async fn main() -> Result<()> {
         "usage: x-app run PROFILE CHECKPOINT TASK | x-app resume PROFILE CHECKPOINT"
     );
     let store = JsonFile(PathBuf::from(&args[3]));
+    // Lock a stable sidecar: the checkpoint inode changes on atomic rename.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(format!("{}.lock", args[3]))?;
+    lock.try_lock().context("checkpoint is already in use")?;
     let state = match args[1].as_str() {
         "run" if args.len() == 5 => {
             ensure!(
