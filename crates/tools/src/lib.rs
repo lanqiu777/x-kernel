@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, RwLock, Weak},
     time::Duration,
 };
-use x_kernel::{Context, Event, Manifest, Plugin, Scope};
+use x_kernel::{Context, Event, Hook, Manifest, Plugin, Scope};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Spec {
@@ -36,11 +36,17 @@ pub struct Completed {
     pub success: bool,
 }
 
+pub struct Invocation {
+    pub name: String,
+    pub input: Value,
+}
+
 #[derive(Default)]
 pub struct Registry {
     entries: RwLock<BTreeMap<String, Entry>>,
     allowed: RwLock<BTreeSet<String>>,
     pub completed: Event<Completed>,
+    pub guards: Hook<Invocation, Result<()>>,
 }
 
 impl Registry {
@@ -113,7 +119,12 @@ impl Registry {
                 "required argument missing"
             );
         }
-        let result = tokio::time::timeout(timeout, tool.call(input))
+        let invocation = Invocation {
+            name: name.to_owned(),
+            input,
+        };
+        self.guards.check(&invocation)?;
+        let result = tokio::time::timeout(timeout, tool.call(invocation.input))
             .await
             .context("tool timeout")
             .and_then(|r| r);

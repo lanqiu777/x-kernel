@@ -9,14 +9,16 @@ use std::{
     },
 };
 
-type Listener<T> = Arc<dyn Fn(&T) + Send + Sync>;
+type Listener<T, R> = Arc<dyn Fn(&T) -> R + Send + Sync>;
 
-pub struct Event<T> {
+pub type Event<T> = Hook<T, ()>;
+
+pub struct Hook<T, R> {
     next: AtomicU64,
-    listeners: Arc<Mutex<BTreeMap<u64, Listener<T>>>>,
+    listeners: Arc<Mutex<BTreeMap<u64, Listener<T, R>>>>,
 }
 
-impl<T> Default for Event<T> {
+impl<T, R> Default for Hook<T, R> {
     fn default() -> Self {
         Self {
             next: AtomicU64::new(0),
@@ -25,8 +27,8 @@ impl<T> Default for Event<T> {
     }
 }
 
-impl<T: 'static> Event<T> {
-    pub fn on(&self, owner: &Scope, f: impl Fn(&T) + Send + Sync + 'static) -> Result<()> {
+impl<T: 'static, R: 'static> Hook<T, R> {
+    pub fn on(&self, owner: &Scope, f: impl Fn(&T) -> R + Send + Sync + 'static) -> Result<()> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let weak = Arc::downgrade(&self.listeners);
         let mut listeners = self.listeners.lock().unwrap();
@@ -41,10 +43,57 @@ impl<T: 'static> Event<T> {
         Ok(())
     }
 
+    fn snapshot(&self) -> Vec<Listener<T, R>> {
+        self.listeners.lock().unwrap().values().cloned().collect()
+    }
+
+    pub fn serial(&self, value: &T) -> Vec<R> {
+        self.snapshot().into_iter().map(|f| f(value)).collect()
+    }
+
+    /// A parallel dispatch returns results in registration order.
+    pub async fn parallel(&self, value: Arc<T>) -> Result<Vec<R>>
+    where
+        T: Send + Sync,
+        R: Send,
+    {
+        let mut running = Vec::new();
+        for f in self.snapshot() {
+            let input = value.clone();
+            running.push(tokio::task::spawn_blocking(move || f(&input)));
+        }
+        let mut out = Vec::new();
+        for job in running {
+            out.push(job.await?);
+        }
+        Ok(out)
+    }
+}
+
+impl<T: 'static> Event<T> {
     pub fn emit(&self, value: &T) {
-        let snapshot: Vec<_> = self.listeners.lock().unwrap().values().cloned().collect();
-        for f in snapshot {
+        for f in self.snapshot() {
             f(value);
         }
+    }
+}
+impl<T: 'static, R: 'static> Hook<T, Option<R>> {
+    pub fn first(&self, value: &T) -> Option<R> {
+        self.snapshot().iter().find_map(|f| f(value))
+    }
+}
+impl<T: 'static> Hook<T, Result<()>> {
+    pub fn check(&self, value: &T) -> Result<()> {
+        for f in self.snapshot() {
+            f(value)?;
+        }
+        Ok(())
+    }
+}
+impl<T: 'static> Hook<T, Result<T>> {
+    pub fn transform(&self, value: T) -> Result<T> {
+        self.snapshot()
+            .into_iter()
+            .try_fold(value, |current, f| f(&current))
     }
 }

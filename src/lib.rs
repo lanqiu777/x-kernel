@@ -1,12 +1,14 @@
 //! Small Tokio plugin kernel. See examples/shared.rs for a complete application.
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod event;
 mod scope;
 pub use anyhow::Result;
 use anyhow::{Context as _, anyhow, bail, ensure};
 pub use async_trait::async_trait;
-pub use event::Event;
+pub use catalog::Catalog;
+pub use event::{Event, Hook};
 pub use scope::Scope;
 use std::{
     any::{Any, TypeId, type_name},

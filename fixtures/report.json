@@ -1,0 +1,1 @@
+{"runs":[{"tool":{"driver":{"name":"example-checker"}},"results":[{"ruleId":"DOC-1","message":{"text":"Document field units"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/data.rs"},"region":{"startLine":4}}}]}]}]}

@@ -187,3 +187,41 @@ async fn cancelled_waiter_does_not_lose_cleanup() -> Result<()> {
     finish.send(()).unwrap();
     s.close().await
 }
+
+#[tokio::test]
+async fn ordered_hooks_dispose_together() -> Result<()> {
+    use x_kernel::Hook;
+    let s = Scope::default();
+    let h = Hook::<u32, Option<u32>>::default();
+    h.on(&s, |v| Some(v + 1))?;
+    h.on(&s, |v| Some(v + 2))?;
+    assert_eq!(h.first(&1), Some(2));
+    assert_eq!(h.serial(&2), vec![Some(3), Some(4)]);
+    assert_eq!(h.parallel(Arc::new(2)).await?, h.serial(&2));
+    let transform = Hook::<u32, Result<u32>>::default();
+    transform.on(&s, |n| Ok(n + 1))?;
+    transform.on(&s, |n| Ok(n * 3))?;
+    assert_eq!(transform.transform(1)?, 6);
+    s.close().await?;
+    assert_eq!(h.first(&1), None);
+    assert_eq!(transform.transform(1)?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_rejects_unknown_factory_without_replacing_current() -> Result<()> {
+    let mut k = Kernel::default();
+    let mut catalog = x_kernel::Catalog::<String>::default();
+    catalog.register("service", |name| Ok(p(server(name), &Trace::default())))?;
+    catalog
+        .mount(&mut k, &[("service".into(), "one".into())])
+        .await?;
+    assert!(
+        catalog
+            .mount(&mut k, &[("unknown".into(), "two".into())])
+            .await
+            .is_err()
+    );
+    assert_eq!(*k.current().unwrap().service::<usize>()?, 1);
+    k.shutdown().await
+}

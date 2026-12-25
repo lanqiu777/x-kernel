@@ -1322,6 +1322,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "x-review"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "x-tools"
 version = "0.1.0"
 dependencies = [
