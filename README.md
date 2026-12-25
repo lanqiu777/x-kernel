@@ -1,61 +1,69 @@
 # x-kernel
 
-一个可以嵌入 Rust 应用的插件内核。第一个使用场景是多 Agent 运行时，但内核本身不依赖模型协议、工具调用或会话格式。
+一个可以独立嵌入 Rust 应用的插件内核，附带多 Agent 调度器、模型协议适配器、工具宿主和一个可运行的 CLI。只依赖根包时，无须引入 HTTP 客户端、模型 SDK 或会话存储。
 
-## 先从一个具体问题开始
+## 五分钟验证
 
-同一进程里有两个 Agent。它们共享一个模型客户端，各自有独立的消息订阅和后台任务。关闭 A 时，A 的订阅必须撤销，A 的任务必须退出，B 仍然可以使用共享客户端。更换客户端时，启动失败的新配置不能破坏旧实例。
-
-这个例子规定了三个独立的关系。
-
-| 关系 | 决定什么 | 例子 |
-| --- | --- | --- |
-| 插件依赖图 | 谁先启动、谁先退出 | 客户端先于依赖它的服务启动 |
-| 资源所有权树 | 取消和清理的范围 | A 的订阅归 A 所有 |
-| 业务消息路由 | 一条消息交给哪个实例 | B 向 A 回复，不转移 B 的所有权 |
-
-## 内核契约
-
-- **Plugin** 声明需要和提供的服务。装配时先检查重复提供、缺失依赖和依赖环，再执行初始化。
-- **Service** 通过 Rust 类型标识。用独立的包装类型区分相同底层类型的不同角色。多个模型由上层注册表管理。
-- **Scope** 持有任务和撤销操作。父作用域关闭时子作用域一起关闭，单独关闭子作用域不影响兄弟。
-- **Effect** 在获得资源时登记清理动作。初始化中途失败也要清理，清理顺序与登记顺序相反。
-- **Event** 是进程内的类型化通知。需要确认、重投和恢复的消息由上层邮箱与持久化层处理。
-- **Generation** 隔离一次装配产生的全部服务和注册。新配置就绪后才发布。旧配置应在使用者退出后回收。
-
-插件由宿主编译和注册，实例由运行时装配。代码热加载、跨进程协议和权限隔离是独立的扩展边界。进程内插件被视为可信代码。
-
-## 在哪里扩展
-
-| 模块 | 责任 |
-| --- | --- |
-| 核心库 | 类型化服务、依赖解析、资源回收、事件和任务 |
-| Agent 运行时 | 实例、邮箱、Fork / Join、暂停、取消、预算和恢复 |
-| 模型适配器 | 能力协商、流式事件、原生续接状态和协议兼容性 |
-| 扩展宿主 | MCP、Skills、外部进程和版本化 RPC |
-| 应用 | 选择插件、策略、工作空间和用户界面 |
-
-以上是设计边界。具体交付范围以对应提交中的公开 API、示例和测试为准。
-
-## 评审标准
-
-1. 没有模型密钥和网络服务也能验证内核。
-2. 依赖错误在产生副作用前报告，插件初始化失败能回滚。
-3. 两个实例共享服务时，关闭其中一个不会破坏另一个。
-4. 并发关闭只执行一次清理，所有等待者观察到同一结果。
-5. 执行用户回调和等待异步任务时不持有注册表锁。
-
-## 运行内核示例
-
-使用近期的 Rust stable 工具链和 Tokio 运行时。示例不需要 API Key。
+使用 Rust stable、Clippy、rustfmt、Python 3.10+ 和 Bash。首次构建需要下载 Cargo 依赖。测试只连接本机回环地址，不需要模型密钥。
 
 ```sh
-cargo run --locked --example shared
-cargo test --locked
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
+git clone https://github.com/lanqiu777/x-kernel.git
+cd x-kernel
+bash scripts/check.sh
 ```
 
-[示例](examples/shared.rs) 将监控插件放在消息插件前面，内核会按服务依赖调整启动顺序。第一次通知 A、B 都收到。关闭 A 后，第二次通知只有 B 和应用级监控收到。
+只想了解内核时，运行 `cargo run --locked --example shared`。示例启动两个订阅者，关闭 A 后再次发消息。只有 B 和应用级监控仍会收到第二条通知。
 
-[Kernel](src/lib.rs) 成功替换配置时把旧 Generation 交还宿主，宿主负责在旧请求结束后调用 shutdown。通过 Arc 取出的服务不会被强制收回。[Scope](src/scope.rs) 需要显式异步关闭，清理回调不要等待本作用域关闭。任务超时会请求中止，无法强制停止不让出执行权的代码。[Event](src/event.rs) 按订阅顺序分发快照，已开始的一次广播可能仍会调用刚撤销的监听器。
+想了解多 Agent 时，先运行 `cargo build --locked -p x-app`，再运行 `python3 scripts/smoke.py`。脚本启动一个本地模型替身和独立的 Python MCP 服务。主 Agent 分派两项工作，子 Agent 分别调用工具，再由主 Agent 汇总。脚本最后重新启动 CLI，验证完成的任务可以从检查点读取。
+
+## 模块导航
+
+| 包 | 主要入口 | 负责的状态 |
+| --- | --- | --- |
+| [x-kernel](src/lib.rs) | Kernel、Catalog、Context、Scope、Hook | 插件依赖、服务、任务、可撤销注册、配置换代 |
+| [x-agent](crates/agent/src/lib.rs) | Runtime、Team、Handle、Driver | Agent 实例、邮箱、调度、预算和检查点 |
+| [x-model](crates/model/src/lib.rs) | Profile、Models、Client、Decoder | 请求编译、HTTP、SSE、原生工具续接 |
+| [x-tools](crates/tools/src/lib.rs) | Registry、ServerConfig、Skills | 工具权限、MCP stdio 子进程、技能文档 |
+| [x-app](crates/app/src/lib.rs) | Config、ModelDriver、CLI | 主模型与工作模型、指令、委派和工具循环 |
+| [x-review](crates/review/src/lib.rs) | summarize | 已有审查报告的分组、摘录和来源索引 |
+
+```mermaid
+flowchart TD
+    CLI["x-app"] --> A["x-agent"]
+    CLI --> M["x-model"]
+    CLI --> T["x-tools"]
+    A --> K["x-kernel"]
+    M --> K
+    T --> K
+```
+
+图中箭头表示依赖方向。x-review 是独立的离线工具，输入不会自动发给任何模型。
+
+## 启动应用
+
+[本地示例配置](profiles/chat.json) 指向本机 8080 端口，要求该地址已运行支持工具调用和 SSE 的兼容服务。下面的路径供演示使用，实际工作请为每个运行分配私有目录。
+
+```sh
+mkdir -p .runs
+cargo run --locked -p x-app -- run profiles/chat.json .runs/demo.json "Summarize our release checklist"
+cargo run --locked -p x-app -- resume profiles/chat.json .runs/demo.json
+```
+
+执行过程中从标准输入发送一行文本可以引导主 Agent。支持 `/pause`、`/resume`、`/cancel`。暂停在调度边界生效，取消会传递给后代。嵌入式使用可以通过 Handle 精确指定接收者。
+
+## 整理已有审查结果
+
+```sh
+cargo run --locked -p x-review < fixtures/report.json
+```
+
+输入可为 SARIF 的 runs/results 子集，也可为由 engine、rule、file、line、message 组成的 JSON 对象数组。按首个物理位置的文件名和行号分组，保留每条原始记录的 JSON Pointer。没有定位信息的记录单列。报告中声明的执行失败会进入 diagnostics。相同位置只代表一起展示，不能据此断定根因相同。CLI 输入限 32 MiB，每条消息摘录限 512 个字符。
+
+## 继续阅读
+
+- [内核契约与验收标准](docs/kernel.md)
+- [调度、恢复和故障语义](docs/runtime.md)
+- [模型配置、协议边界和工具权限](docs/providers.md)
+- [测试与工程约定](CONTRIBUTING.md)
+
+当前版本适用于单进程运行与可信扩展。没有操作系统沙箱、分布式租约或跨进程恰好一次执行保证。外部工具必须自行处理重复请求，生产使用前请阅读上述恢复和权限说明。

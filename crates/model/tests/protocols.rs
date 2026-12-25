@@ -172,3 +172,12 @@ fn foreign_native_records_are_rejected() -> Result<()> {
     assert!(profile(Protocol::Gemini).compile(&request).is_err());
     Ok(())
 }
+
+#[test]
+fn unfinished_block_cannot_dispatch_a_tool() {
+    assert!(decode(Protocol::Messages,vec![
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"1","name":"echo","input":{}}}),
+        json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
+        json!({"type":"message_stop"})
+    ]).is_err());
+}

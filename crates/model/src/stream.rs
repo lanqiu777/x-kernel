@@ -2,7 +2,7 @@
 use crate::{Protocol, Reply, Update};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Decoder {
     protocol: Protocol,
@@ -11,6 +11,7 @@ pub struct Decoder {
     body: Value,
     parts: BTreeMap<u64, Value>,
     args: BTreeMap<u64, String>,
+    open_blocks: BTreeSet<u64>,
     done: bool,
 }
 
@@ -38,6 +39,7 @@ impl Decoder {
             lines: vec![],
             parts: BTreeMap::new(),
             args: BTreeMap::new(),
+            open_blocks: BTreeSet::new(),
             done: false,
         }
     }
@@ -122,9 +124,11 @@ impl Decoder {
                             "invalid content block"
                         );
                         self.parts.insert(idx, v["content_block"].clone());
+                        self.open_blocks.insert(idx);
                     }
                     Some("content_block_delta") => {
                         let d = &v["delta"];
+                        ensure!(self.open_blocks.contains(&idx), "block is closed");
                         let block = self.parts.get_mut(&idx).context("unopened block")?;
                         text(&d["text"], emit);
                         for key in ["text", "thinking", "signature"] {
@@ -137,6 +141,7 @@ impl Decoder {
                         }
                     }
                     Some("content_block_stop") => {
+                        ensure!(self.open_blocks.remove(&idx), "unexpected block stop");
                         if let Some(raw) = self.args.remove(&idx) {
                             self.parts.get_mut(&idx).context("unknown block")?["input"] =
                                 serde_json::from_str(&raw)?;
@@ -145,6 +150,10 @@ impl Decoder {
                     Some("message_delta") => {
                         self.body["stop_reason"] = v["delta"]["stop_reason"].clone();
                         if let Some(usage) = v["usage"].as_object() {
+                            ensure!(
+                                self.body["usage"].is_object() || self.body["usage"].is_null(),
+                                "invalid token usage"
+                            );
                             for (k, n) in usage {
                                 self.body["usage"][k] = n.clone();
                             }
@@ -179,7 +188,10 @@ impl Decoder {
 
     pub fn finish(mut self) -> Result<Reply> {
         self.push(b"\n\n", &mut |_| {})?;
-        ensure!(self.done && self.args.is_empty(), "truncated stream");
+        ensure!(
+            self.done && self.args.is_empty() && self.open_blocks.is_empty(),
+            "truncated stream"
+        );
         let parts = Value::Array(self.parts.into_values().collect());
         match self.protocol {
             Protocol::Chat if parts != json!([]) => {

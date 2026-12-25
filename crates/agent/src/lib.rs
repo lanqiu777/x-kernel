@@ -1,5 +1,6 @@
 //! Bounded, message-driven teams. One scheduler owns all state transitions.
 #![forbid(unsafe_code)]
+mod resources;
 mod scheduler;
 mod state;
 mod store;
@@ -17,6 +18,12 @@ use x_kernel::{Context, Manifest, Plugin};
 #[async_trait]
 pub trait Driver: Send + Sync + 'static {
     async fn step(&self, agent: Agent) -> Result<Action>;
+
+    /// Register listeners and background work with the agent lifetime.
+    /// The scope is reused between turns, and rebuilt after a restart.
+    async fn step_scoped(&self, agent: Agent, _owner: &x_kernel::Scope) -> Result<Action> {
+        self.step(agent).await
+    }
 }
 
 #[derive(Clone)]

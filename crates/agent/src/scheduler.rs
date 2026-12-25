@@ -1,3 +1,4 @@
+use crate::resources::Resources;
 use crate::{Checkpoint, Control, Id, Runtime, Snapshot, Status};
 use anyhow::{Result, anyhow};
 use std::{collections::HashMap, time::Duration};
@@ -54,7 +55,21 @@ impl Runtime {
 impl Team {
     /// The scheduler is the single writer. Never await a driver while holding
     /// a concurrency slot needed by its children. Dropping run aborts all jobs.
-    pub async fn run(mut self, store: &dyn Checkpoint) -> Result<Snapshot> {
+    pub async fn run(self, store: &dyn Checkpoint) -> Result<Snapshot> {
+        let mut resources = Resources::default();
+        let outcome = self.drive(store, &mut resources).await;
+        let cleanup = resources.close().await;
+        match (outcome, cleanup) {
+            (Ok(state), Ok(())) => Ok(state),
+            (Err(e), Err(c)) => Err(e.context(format!("team teardown failed: {c:#}"))),
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        }
+    }
+    async fn drive(
+        mut self,
+        store: &dyn Checkpoint,
+        resources: &mut Resources,
+    ) -> Result<Snapshot> {
         let l = self.runtime.limits;
         let mut jobs = JoinSet::new();
         let mut active: HashMap<Id, CancellationToken> = HashMap::new();
@@ -80,6 +95,7 @@ impl Team {
                 launch.push(self.state.agents[&id].clone());
             }
             store.save(&self.state).await?;
+            resources.retire(&self.state).await?;
             self.updates.send_replace(self.state.clone());
             if let Some((tx, result)) = ack.take() {
                 let _ = tx.send(result);
@@ -88,13 +104,14 @@ impl Team {
                 let driver = self.runtime.driver.clone();
                 let token = CancellationToken::new();
                 let id = agent.id;
+                let scope = resources.for_agent(id)?;
                 active.insert(id, token.clone());
                 jobs.spawn(async move {
                     let n = agent.inbox.len();
                     let out = tokio::select! {
                         biased;
                         _ = token.cancelled() => Err(anyhow!("cancelled")),
-                        v = tokio::time::timeout(Duration::from_millis(l.timeout_ms), driver.step(agent)) =>
+                        v = tokio::time::timeout(Duration::from_millis(l.timeout_ms), driver.step_scoped(agent, &scope)) =>
                             v.unwrap_or_else(|_|Err(anyhow!("step timed out"))),
                     };
                     (id, n, out)

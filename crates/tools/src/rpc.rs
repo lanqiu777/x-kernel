@@ -89,11 +89,22 @@ impl Server {
             child,
             seq: 0,
         };
-        tokio::time::timeout(Duration::from_secs(10),async {
-            let response=t.exchange("initialize",json!({"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"x-kernel","version":env!("CARGO_PKG_VERSION")}})).await?;
-            ensure!(response["protocolVersion"]==VERSION && response["capabilities"]["tools"].is_object(),"incompatible MCP server");
-            t.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await
-        }).await??;
+        let hello = json!({
+            "protocolVersion": VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "x-kernel", "version": env!("CARGO_PKG_VERSION")}
+        });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let response = t.exchange("initialize", hello).await?;
+            ensure!(
+                response["protocolVersion"] == VERSION
+                    && response["capabilities"]["tools"].is_object(),
+                "incompatible MCP server"
+            );
+            t.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+                .await
+        })
+        .await??;
         Ok(Arc::new(Self(Mutex::new(Some(t)))))
     }
     async fn request(&self, method: &str, params: Value) -> Result<Value> {

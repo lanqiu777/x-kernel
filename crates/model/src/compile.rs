@@ -160,13 +160,24 @@ impl Profile {
         );
         let mut parts = vec![];
         for (call, result) in turn.reply.calls.iter().zip(&turn.results) {
-            match self.protocol{
-                Chat=>history.push(json!({"role":"tool","tool_call_id":call.id,"content":result.to_string()})),
-                Responses=>history.push(json!({"type":"function_call_output","call_id":call.id,"output":result.to_string()})),
-                Messages=>parts.push(json!({"type":"tool_result","tool_use_id":call.id,"content":result.to_string()})),
-                Gemini=>{
-                    let mut part=json!({"functionResponse":{"name":call.name,"response":{"result":result}}});
-                    if !call.id.is_empty(){part["functionResponse"]["id"]=json!(call.id);}
+            let output = result.to_string();
+            match self.protocol {
+                Chat => history.push(json!({
+                    "role": "tool", "tool_call_id": call.id, "content": output
+                })),
+                Responses => history.push(json!({
+                    "type": "function_call_output", "call_id": call.id, "output": output
+                })),
+                Messages => parts.push(json!({
+                    "type": "tool_result", "tool_use_id": call.id, "content": output
+                })),
+                Gemini => {
+                    let mut part = json!({
+                        "functionResponse": {"name": call.name, "response": {"result": result}}
+                    });
+                    if !call.id.is_empty() {
+                        part["functionResponse"]["id"] = json!(call.id);
+                    }
                     parts.push(part);
                 }
             }

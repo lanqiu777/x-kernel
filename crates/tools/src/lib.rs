@@ -1,6 +1,7 @@
 //! Capability allowlist and small, scoped tool registry.
 #![forbid(unsafe_code)]
 mod rpc;
+mod schema;
 mod skills;
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
@@ -73,6 +74,7 @@ impl Registry {
             spec.schema["type"] == "object",
             "expected object input schema"
         );
+        schema::check(&spec.schema)?;
         let weak: Weak<Self> = Arc::downgrade(self);
         let mut map = self.entries.write().unwrap();
         ensure!(!map.contains_key(&name), "duplicate tool {name}");
@@ -110,15 +112,7 @@ impl Registry {
             .get(name)
             .cloned()
             .context("tool unavailable")?;
-        ensure!(input.is_object(), "expected object");
-        for key in spec.schema["required"].as_array().into_iter().flatten() {
-            ensure!(
-                input
-                    .get(key.as_str().context("invalid required key")?)
-                    .is_some(),
-                "required argument missing"
-            );
-        }
+        schema::validate(&spec.schema, &input)?;
         let invocation = Invocation {
             name: name.to_owned(),
             input,

@@ -172,3 +172,32 @@ fn reject_inconsistent_snapshots() {
     state.agents.get_mut(&1).unwrap().parent = Some(1);
     assert!(runtime(Chat).team(state).is_err());
 }
+
+struct Scoped(Arc<std::sync::atomic::AtomicUsize>);
+#[async_trait]
+impl Driver for Scoped {
+    async fn step(&self, _: Agent) -> Result<Action> {
+        unreachable!()
+    }
+    async fn step_scoped(&self, agent: Agent, scope: &x_kernel::Scope) -> Result<Action> {
+        let count = self.0.clone();
+        if agent.turns == 0 {
+            scope.defer(move || async move {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })?;
+        } else {
+            assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+        }
+        Family(false).step(agent).await
+    }
+}
+
+#[tokio::test]
+async fn resources_live_until_agent_completion() -> Result<()> {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (team, _) = runtime(Scoped(count.clone())).team(Snapshot::new("test"))?;
+    assert!(team.run(&Memory).await?.complete());
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 3);
+    Ok(())
+}
