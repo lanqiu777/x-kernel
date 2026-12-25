@@ -44,3 +44,18 @@
 3. 两个实例共享服务时，关闭其中一个不会破坏另一个。
 4. 并发关闭只执行一次清理，所有等待者观察到同一结果。
 5. 执行用户回调和等待异步任务时不持有注册表锁。
+
+## 运行内核示例
+
+使用近期的 Rust stable 工具链和 Tokio 运行时。示例不需要 API Key。
+
+```sh
+cargo run --locked --example shared
+cargo test --locked
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+[示例](examples/shared.rs) 将监控插件放在消息插件前面，内核会按服务依赖调整启动顺序。第一次通知 A、B 都收到。关闭 A 后，第二次通知只有 B 和应用级监控收到。
+
+[Kernel](src/lib.rs) 成功替换配置时把旧 Generation 交还宿主，宿主负责在旧请求结束后调用 shutdown。通过 Arc 取出的服务不会被强制收回。[Scope](src/scope.rs) 需要显式异步关闭，清理回调不要等待本作用域关闭。任务超时会请求中止，无法强制停止不让出执行权的代码。[Event](src/event.rs) 按订阅顺序分发快照，已开始的一次广播可能仍会调用刚撤销的监听器。
