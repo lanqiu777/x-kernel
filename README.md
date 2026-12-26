@@ -41,7 +41,34 @@ flowchart TD
 
 图中箭头表示依赖方向。x-review 是独立的离线工具，输入不会自动发给任何模型。
 
-## 启动应用
+## 在 Mac 上直接使用 DeepSeek
+
+到 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建 API Key，在仓库根目录运行以下命令。第一次构建完成后，在终端提示处粘贴密钥并按回车。输入时不会显示字符。请勿把密钥写入仓库或发到聊天中。
+
+```sh
+zsh scripts/deepseek.zsh
+```
+
+默认任务是让模型回复“连接成功”。也可以传入你自己的任务。
+
+```sh
+zsh scripts/deepseek.zsh "用三句话介绍 Rust 的所有权机制"
+```
+
+[脚本](scripts/deepseek.zsh) 为每次运行创建独立的私有目录，打印检查点路径。如果设置了 `DEEPSEEK_API_KEY`，脚本会直接使用它。否则交互式读取一次。脚本用 `X_KERNEL_API_KEY` 将密钥传给 x-app。它不会修改 shell 配置或写入密钥文件。
+
+[官方 API 配置](profiles/deepseek.json) 选用 `deepseek-flash` 的 Chat Completions 接口，默认关闭思考、流式、工具和团队委派。任务和指令会发往 DeepSeek，调用会产生 [API 费用](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。默认不读取本地项目文件。如需调整模型或思考档位，参见[模型配置](docs/model.md)和[官方接入说明](https://api-docs.deepseek.com/zh-cn/)。
+
+直接用 Cargo 启动时，x-app 读取 `X_KERNEL_API_KEY`。先在同一个终端设置该变量，再运行以下命令。若只想离线检查配置，第一条命令不需要密钥。
+
+```sh
+cargo run --locked -p x-app -- check profiles/deepseek.json
+mkdir -p .runs
+run_dir=$(mktemp -d .runs/deepseek.XXXXXXXX) &&
+  cargo run --locked -p x-app -- run profiles/deepseek.json "$run_dir/state.json" "请只回复「连接成功」。"
+```
+
+## 使用本地模型服务
 
 [本地示例配置](profiles/chat.json) 指向本机 8080 端口，要求该地址已运行支持工具调用和 SSE 的兼容服务。下面的路径供演示使用，实际工作请为每个运行分配私有目录。
 

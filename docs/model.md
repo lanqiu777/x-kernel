@@ -9,7 +9,7 @@
   "model": {
     "provider": "deepseek",
     "endpoint": "https://api.deepseek.com/chat/completions",
-    "model": "deepseek-v4-flash",
+    "model": "deepseek-flash",
     "reasoning": ["none", "high"],
     "compat": {"output_limit": 4096}
   },

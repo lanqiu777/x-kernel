@@ -49,6 +49,8 @@ impl Model for Client {
         if p.protocol == Protocol::Gemini && r.options.stream {
             url.query_pairs_mut().append_pair("alt", "sse");
         }
+        // Paths and query parameters may contain sensitive deployment identifiers.
+        let origin = url.origin().ascii_serialization();
         let request = self.http.post(url).json(&body);
         let request = match p.protocol {
             Protocol::Messages => request
@@ -67,7 +69,8 @@ impl Model for Client {
                 .context("model request is not buffered")?
                 .send()
                 .await
-                .map_err(|e| e.without_url())?;
+                .map_err(|e| e.without_url())
+                .with_context(|| format!("request to model service {origin} failed"))?;
             if r.options.search
                 || attempt >= r.options.retries
                 || !matches!(response.status().as_u16(), 429 | 503)

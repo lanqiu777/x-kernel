@@ -3,6 +3,7 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import threading
@@ -47,7 +48,13 @@ class Transport(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         protocol = self.path.split("/")[1]
         stream = body.get("stream", "alt=sse" in self.path)
-        if protocol == "gemini":
+        if self.path == "/chat/completions":
+            assert self.headers["authorization"] == "Bearer test"
+            assert body["model"] == "deepseek-flash"
+            assert body["thinking"] == {"type": "disabled"}
+            assert not stream and "tools" not in body
+            assert "max_tokens" in body and "max_completion_tokens" not in body
+        elif protocol == "gemini":
             method = "streamGenerateContent?alt=sse" if stream else "generateContent"
             assert self.path == f"/gemini/mock:{method}"
             assert self.headers["x-goog-api-key"] == "test"
@@ -84,8 +91,29 @@ def main():
                                         check=True, env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, text=True, timeout=10)
                 assert result.stdout.strip() == TEXT
+        # Redirect only the test copy. Never send credentials to an external service.
+        deepseek = json.loads((ROOT / "profiles/deepseek.json").read_text())
+        assert deepseek["model"]["endpoint"] == "https://api.deepseek.com/chat/completions"
+        deepseek["model"]["endpoint"] = f"http://127.0.0.1:{server.server_port}/chat/completions"
+        config.write_text(json.dumps(deepseek))
+        cli = ROOT / "target/debug/x-app"
+        result = subprocess.run([cli, "run", config, Path(directory) / "deepseek.json", "hello"],
+                                env=env, check=True, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=10)
+        assert result.stdout.strip() == TEXT
+        # A reserved port without a listener reproduces the connection refusal.
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            origin = f"http://127.0.0.1:{reserved.getsockname()[1]}"
+            deepseek["model"]["endpoint"] = origin + "/private-deployment"
+            config.write_text(json.dumps(deepseek))
+            result = subprocess.run([cli, "run", config, Path(directory) / "failed.json", "test"],
+                                    env=env, capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL, timeout=10)
+            assert result.returncode and origin in result.stderr
+            assert "private-deployment" not in result.stderr
         server.shutdown()
-        print("PASS: 4 HTTP protocol families × streaming and non-streaming")
+        print("PASS: 4 HTTP protocol families × streaming and non-streaming, DeepSeek profile, connection errors")
 
 
 if __name__ == "__main__":

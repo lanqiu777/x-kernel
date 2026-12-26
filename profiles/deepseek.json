@@ -1,0 +1,14 @@
+{
+  "model": {
+    "provider": "deepseek",
+    "protocol": "chat",
+    "endpoint": "https://api.deepseek.com/chat/completions",
+    "model": "deepseek-flash",
+    "reasoning": ["none", "low", "high", "max"]
+  },
+  "options": {"stream": false, "effort": "none", "max_tokens": 2048},
+  "instructions": "Answer the user's task in the language they use. If you need documents that have not been provided, ask for them.",
+  "delegate": false,
+  "team": false,
+  "allow": []
+}
