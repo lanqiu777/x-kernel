@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
+mod console;
 use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
 use tokio::fs;
-use x_agent::{Control, JsonFile, Runtime, Snapshot, Status};
+use x_agent::{JsonFile, Runtime, Snapshot, Status};
 use x_app::Config;
 use x_kernel::Kernel;
 
@@ -43,23 +44,7 @@ async fn main() -> Result<()> {
     let result = async {
         let runtime = kernel.current().unwrap().service::<Runtime>()?;
         let (team, handle) = runtime.team(state)?;
-        // Tokio stdin is backed by an uncancellable blocking task. An idle
-        // terminal must not hold runtime shutdown open once the run ends.
-        let executor = tokio::runtime::Handle::current();
-        std::thread::spawn(move || {
-            for line in std::io::stdin().lines().map_while(Result::ok) {
-                let command = match line.as_str() {
-                    "/cancel" => Control::Cancel(1),
-                    "/pause" => Control::Pause(1),
-                    "/resume" => Control::Resume(1),
-                    _ => Control::User(1, line),
-                };
-                if let Err(e) = executor.block_on(handle.send(command)) {
-                    eprintln!("{e}");
-                    break;
-                }
-            }
-        });
+        console::start(handle);
         let result = team.run(&store).await;
         let snapshot = result?;
         match &snapshot.agents.get(&1).context("missing root")?.status {

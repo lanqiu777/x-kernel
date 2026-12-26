@@ -1,3 +1,4 @@
+use crate::{Assignment, TeamEvent, valid_role};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -44,6 +45,7 @@ pub enum Message {
     User(String),
     Peer(Id, String),
     Child(Id, Status),
+    Team(TeamEvent),
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Status {
@@ -66,6 +68,11 @@ pub struct Agent {
     pub parent: Option<Id>,
     pub depth: u32,
     pub task: String,
+    #[serde(default)]
+    pub role: String,
+    /// Driver-owned state, published only at the same boundary as its action.
+    #[serde(default)]
+    pub memory: serde_json::Value,
     pub status: Status,
     pub inbox: Vec<Message>,
     pub history: Vec<Message>,
@@ -86,6 +93,11 @@ pub enum Action {
     Fork(Vec<Child>),
     Join,
     Send(Id, String),
+    Spawn(Vec<Assignment>),
+    List,
+    Inspect(Id),
+    Cancel(Id),
+    Record(serde_json::Value, Box<Action>),
 }
 #[derive(Debug)]
 pub enum Control {
@@ -99,6 +111,10 @@ pub enum Control {
 pub struct Snapshot {
     pub version: u32,
     pub agents: BTreeMap<Id, Agent>,
+    /// Persisted reservations. Values are the inbox prefix visible at launch.
+    /// The remainder is steering for the next turn, even after a restart.
+    #[serde(default)]
+    pub in_flight: BTreeMap<Id, usize>,
     pub steps: u64,
 }
 impl Snapshot {
@@ -108,6 +124,8 @@ impl Snapshot {
             parent: None,
             depth: 0,
             task: task.into(),
+            role: "root".into(),
+            memory: Default::default(),
             inbox: vec![],
             history: vec![],
             status: Status::Ready,
@@ -118,6 +136,7 @@ impl Snapshot {
             version: 1,
             agents: BTreeMap::from([(1, root)]),
             steps: 0,
+            in_flight: BTreeMap::new(),
         }
     }
     pub fn complete(&self) -> bool {
@@ -132,6 +151,24 @@ impl Snapshot {
                 && self.steps <= l.steps,
             "invalid checkpoint or limits"
         );
+        let used = self
+            .agents
+            .values()
+            .try_fold(self.in_flight.len() as u64, |total, a| {
+                total.checked_add(a.turns)
+            });
+        ensure!(
+            used.is_some_and(|n| n <= self.steps),
+            "missing step reservation"
+        );
+        for (id, count) in &self.in_flight {
+            ensure!(
+                self.agents
+                    .get(id)
+                    .is_some_and(|a| a.status == Status::Ready && *count <= a.inbox.len()),
+                "invalid in-flight mailbox prefix"
+            );
+        }
         for (i, (&id, a)) in self.agents.iter().enumerate() {
             ensure!(
                 id == i as Id + 1 && id == a.id && a.depth <= l.depth,
@@ -146,16 +183,18 @@ impl Snapshot {
                 "join with no live child"
             );
             if let Some(parent) = a.parent {
+                ensure!(valid_role(&a.role), "invalid worker role");
                 ensure!(
                     parent < id
                         && self
                             .agents
                             .get(&parent)
-                            .is_some_and(|p| p.depth.checked_add(1) == Some(a.depth)),
+                            .is_some_and(|p| p.depth.checked_add(1) == Some(a.depth)
+                                && (p.parent.is_none() || p.role == a.role)),
                     "invalid parent"
                 );
             } else {
-                ensure!(id == 1 && a.depth == 0, "invalid root");
+                ensure!(id == 1 && a.depth == 0 && a.role == "root", "invalid root");
             }
         }
         Ok(())
@@ -170,7 +209,7 @@ impl Snapshot {
             .values()
             .any(|a| a.parent == Some(id) && !a.status.terminal())
     }
-    fn deliver(&mut self, id: Id, msg: Message, l: Limits) -> Result<()> {
+    pub(super) fn deliver(&mut self, id: Id, msg: Message, l: Limits) -> Result<()> {
         let a = self
             .agents
             .get_mut(&id)
@@ -183,6 +222,7 @@ impl Snapshot {
     }
 
     pub(crate) fn settle(&mut self, id: Id, status: Status) {
+        self.in_flight.remove(&id);
         self.get(id).status = status.clone();
         if let Some(p) = self.agents[&id].parent {
             let joined = !self.live_children(p);
@@ -230,54 +270,86 @@ impl Snapshot {
     }
 
     pub(crate) fn commit(&mut self, id: Id, count: usize, action: Action, l: Limits) -> Result<()> {
+        ensure!(
+            self.in_flight.remove(&id) == Some(count),
+            "missing step reservation"
+        );
+        let (memory, action) = match action {
+            Action::Record(memory, action) => (Some(memory), *action),
+            action => (None, action),
+        };
+        ensure!(
+            !matches!(action, Action::Record(..)),
+            "nested records are not supported"
+        );
         let a = self.get(id);
         a.history.extend(a.inbox.drain(..count));
         a.turns += 1;
         let steered = !a.inbox.is_empty();
-        let depth = a.depth;
-        match action {
+        let reply = match action {
             Action::Finish(s) if !steered && !self.live_children(id) => {
-                self.settle(id, Status::Done(s))
+                self.settle(id, Status::Done(s));
+                None
             }
-            Action::Wait if !steered => self.get(id).status = Status::Waiting,
+            Action::Wait if !steered => {
+                self.get(id).status = Status::Waiting;
+                None
+            }
             Action::Join | Action::Finish(_) if !steered && self.live_children(id) => {
-                self.get(id).status = Status::Joining
+                self.get(id).status = Status::Joining;
+                None
             }
-            Action::Send(to, text) => self.deliver(to, Message::Peer(id, text), l)?,
+            Action::Join if !steered => Some(Ok(TeamEvent::Joined)),
+            Action::Send(to, text) => Some(self.send(id, to, text, l)),
+            Action::List => Some(self.inspect(id, None)),
+            Action::Inspect(target) => Some(self.inspect(id, Some(target))),
+            Action::Cancel(target) => Some(self.cancel_child(id, target, l)),
+            Action::Spawn(tasks) => {
+                let children = tasks.into_iter().map(|t| (t, false)).collect();
+                Some(
+                    self.create_children(id, children, l)
+                        .map(TeamEvent::Spawned),
+                )
+            }
             Action::Fork(children) => {
-                ensure!(
-                    !children.is_empty()
-                        && depth < l.depth
-                        && children.len() <= l.agents - self.agents.len(),
-                    "fork exceeds limits or is empty"
-                );
-                for child in children {
-                    let cid = self.agents.len() as Id + 1;
-                    let history = if child.inherit {
-                        self.agents[&id].history.clone()
-                    } else {
-                        vec![]
-                    };
-                    self.agents.insert(
-                        cid,
-                        Agent {
-                            id: cid,
-                            parent: Some(id),
-                            depth: depth + 1,
-                            task: child.task,
-                            history,
-                            status: Status::Ready,
-                            paused: false,
-                            turns: 0,
-                            inbox: vec![],
-                        },
-                    );
-                }
+                let parent = &self.agents[&id];
+                let role = if parent.parent.is_none() {
+                    "worker"
+                } else {
+                    &parent.role
+                };
+                let children = children
+                    .into_iter()
+                    .map(|c| {
+                        (
+                            Assignment {
+                                task: c.task,
+                                role: role.to_owned(),
+                            },
+                            c.inherit,
+                        )
+                    })
+                    .collect();
+                self.create_children(id, children, l)?;
                 if !steered {
                     self.get(id).status = Status::Joining;
                 }
+                None
             }
-            _ => self.get(id).status = Status::Ready,
+            _ => {
+                self.get(id).status = Status::Ready;
+                None
+            }
+        };
+        let agent = self.get(id);
+        if let Some(reply) = reply {
+            let event = reply.unwrap_or_else(|e| TeamEvent::Rejected(e.to_string()));
+            // One scheduler receipt per step, independent of external inbox quota.
+            agent.inbox.push(Message::Team(event));
+            agent.status = Status::Ready;
+        }
+        if let Some(memory) = memory {
+            agent.memory = memory;
         }
         Ok(())
     }

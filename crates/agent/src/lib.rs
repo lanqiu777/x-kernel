@@ -1,12 +1,14 @@
 //! Bounded, message-driven teams. One scheduler owns all state transitions.
 #![forbid(unsafe_code)]
 mod resources;
+mod routing;
 mod scheduler;
 mod state;
 mod store;
 
 use anyhow::Result;
 use async_trait::async_trait;
+pub use routing::{AgentInfo, Assignment, TeamEvent, valid_role};
 pub use scheduler::{Handle, Team};
 pub use state::{Action, Agent, Child, Control, Id, Limits, Message, Snapshot, Status};
 use std::sync::Arc;

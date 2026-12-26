@@ -1,8 +1,10 @@
-use anyhow::{Context, Result, ensure};
+use crate::{RoleConfig, team};
+use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::{sync::Arc, time::Duration};
-use x_agent::{Action, Agent, Child, Driver};
+use x_agent::{Action, Agent, Driver};
 use x_kernel::Event;
 use x_model::{Model, Options, Request, Tool, Turn};
 use x_tools::Registry;
@@ -22,47 +24,53 @@ pub struct ModelDriver {
     pub options: Options,
     pub max_calls: usize,
     pub delegate: bool,
+    pub team: bool,
+    pub roles: Arc<BTreeMap<String, RoleConfig>>,
     pub max_depth: u32,
 }
 
-#[async_trait]
-impl Driver for ModelDriver {
-    async fn step(&self, agent: Agent) -> Result<Action> {
+impl ModelDriver {
+    pub(crate) fn prepare(&self, agent: &Agent) -> Result<Request> {
+        let role = team::role_config(self, agent)?;
         let mut tools: Vec<_> = self
             .tools
             .list()
             .into_iter()
+            .filter(|s| role.is_none_or(|r| r.allow.contains(&s.name)))
             .map(|s| Tool {
                 name: s.name,
                 description: s.description,
                 schema: s.schema,
             })
             .collect();
-        let allow_fork = self.delegate && agent.depth < self.max_depth;
         ensure!(
-            !tools.iter().any(|t| t.name == "delegate"),
-            "reserved tool name"
+            !tools
+                .iter()
+                .any(|t| team::RESERVED.contains(&t.name.as_str())),
+            "reserved team tool name"
         );
-        if allow_fork {
-            tools.push(Tool {
-                name: "delegate".into(),
-                description:
-                    "Assign independent tasks to children and wait for results. Use alone.".into(),
-                schema: json!({
-                    "type":"object",
-                    "properties":{"tasks":{"type":"array","items":{"type":"string"}}},
-                    "required":["tasks"], "additionalProperties":false
-                }),
-            });
+        tools.extend(team::tools(self, agent)?);
+        let mut instructions = self.instructions.clone();
+        if let Some(role) = role {
+            instructions.push('\n');
+            instructions.push_str(&role.instructions);
         }
-        let mut request = Request {
-            instructions: self.instructions.clone(),
-            prompt: json!({"task":agent.task,"history":agent.history,"inbox":agent.inbox})
-                .to_string(),
+        Ok(Request {
+            instructions,
+            prompt: json!({"id":agent.id,"parent":agent.parent,"role":agent.role,
+                "task":agent.task,"history":agent.history,"inbox":agent.inbox})
+            .to_string(),
             options: self.options.clone(),
             tools,
             ..Default::default()
-        };
+        })
+    }
+}
+
+#[async_trait]
+impl Driver for ModelDriver {
+    async fn step(&self, agent: Agent) -> Result<Action> {
+        let mut request = self.prepare(&agent)?;
         let model = if agent.depth == 0 {
             &self.model
         } else {
@@ -88,27 +96,9 @@ impl Driver for ModelDriver {
                     "undeclared tool {}",
                     call.name
                 );
-                if call.name == "delegate" {
-                    ensure!(
-                        allow_fork && reply.calls.len() == 1,
-                        "unexpected delegation"
-                    );
-                    let tasks = call.args["tasks"].as_array().context("expected tasks")?;
-                    return Ok(Action::Fork(
-                        tasks
-                            .iter()
-                            .map(|v| {
-                                let task = v
-                                    .as_str()
-                                    .filter(|s| !s.trim().is_empty())
-                                    .context("empty task")?;
-                                Ok(Child {
-                                    task: task.into(),
-                                    inherit: false,
-                                })
-                            })
-                            .collect::<Result<Vec<_>>>()?,
-                    ));
+                if let Some(action) = team::parse(self, &agent, call)? {
+                    ensure!(reply.calls.len() == 1, "team actions must be issued alone");
+                    return Ok(action);
                 }
             }
             ensure!(round + 1 < self.max_calls, "model round limit reached");

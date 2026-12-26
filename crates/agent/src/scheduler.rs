@@ -36,7 +36,13 @@ pub struct Team {
     updates: watch::Sender<Snapshot>,
 }
 impl Runtime {
-    pub fn team(&self, state: Snapshot) -> Result<(Team, Handle)> {
+    pub fn team(&self, mut state: Snapshot) -> Result<(Team, Handle)> {
+        // Legacy v1 snapshots predate explicit roles.
+        for a in state.agents.values_mut() {
+            if a.role.is_empty() {
+                a.role = if a.parent.is_none() { "root" } else { "worker" }.into();
+            }
+        }
         state.validate(self.limits)?;
         let (tx, rx) = mpsc::channel(64);
         let (updates, watch) = watch::channel(state.clone());
@@ -76,23 +82,37 @@ impl Team {
         let mut open = true;
         let mut ack: Option<(oneshot::Sender<Result<()>>, Result<()>)> = None;
         loop {
+            // Both control commands and model actions can cancel subtrees.
+            for (id, token) in &active {
+                if self.state.agents[id].status.terminal() {
+                    token.cancel();
+                }
+            }
             let mut launch = vec![];
             let mut ready: Vec<_> = self
                 .state
                 .agents
                 .values()
                 .filter(|a| !a.paused && a.status == Status::Ready && !active.contains_key(&a.id))
-                .map(|a| (a.turns, a.id))
+                .map(|a| (!self.state.in_flight.contains_key(&a.id), a.turns, a.id))
                 .collect();
             ready.sort_unstable();
-            for (_, id) in ready.into_iter().take(l.parallel - active.len()) {
-                if self.state.steps >= l.steps {
-                    self.state
-                        .settle(id, Status::Failed("step budget exhausted".into()));
-                    continue;
+            for (_, _, id) in ready.into_iter().take(l.parallel - active.len()) {
+                let mut agent = self.state.agents[&id].clone();
+                if let Some(&prefix) = self.state.in_flight.get(&id) {
+                    // A previous process saved this dispatch before committing it.
+                    // Replay the original input without charging the step twice.
+                    agent.inbox.truncate(prefix);
+                } else {
+                    if self.state.steps >= l.steps {
+                        self.state
+                            .settle(id, Status::Failed("step budget exhausted".into()));
+                        continue;
+                    }
+                    self.state.steps += 1;
+                    self.state.in_flight.insert(id, agent.inbox.len());
                 }
-                self.state.steps += 1;
-                launch.push(self.state.agents[&id].clone());
+                launch.push(agent);
             }
             store.save(&self.state).await?;
             resources.retire(&self.state).await?;
@@ -138,9 +158,6 @@ impl Team {
                 msg = self.rx.recv(), if open => {
                     if let Some((command, tx)) = msg {
                         let result = self.state.control(command, l);
-                        for (id, token) in &active {
-                            if self.state.agents[id].status.terminal() { token.cancel(); }
-                        }
                         ack = Some((tx, result));
                     } else { open = false; }
                 }
