@@ -14,6 +14,7 @@ fn profile(p: Protocol) -> Profile {
         web_search: false,
         continuation: false,
         reasoning: vec!["high".into()],
+        compat: Default::default(),
     }
 }
 fn decode(p: Protocol, events: Vec<Value>) -> Result<Reply> {

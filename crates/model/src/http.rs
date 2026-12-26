@@ -1,5 +1,5 @@
 use crate::{Decoder, Model, Profile, Protocol, Reply, Request, Update};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use reqwest::{Client as Http, Url};
@@ -19,6 +19,7 @@ impl Client {
     pub fn new(profile: Profile, key: String) -> Result<Self> {
         let http = Http::builder()
             .timeout(Duration::from_secs(120))
+            .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self { http, profile, key })
@@ -57,7 +58,40 @@ impl Model for Client {
             _ if !self.key.is_empty() => request.bearer_auth(&self.key),
             _ => request,
         };
-        let response = request.send().await.map_err(|e| e.without_url())?;
+        // Only retry explicit refusal before any bytes have been consumed.
+        // A timeout or disconnect can follow successful server processing.
+        let mut attempt = 0;
+        let response = loop {
+            let response = request
+                .try_clone()
+                .context("model request is not buffered")?
+                .send()
+                .await
+                .map_err(|e| e.without_url())?;
+            if r.options.search
+                || attempt >= r.options.retries
+                || !matches!(response.status().as_u16(), 429 | 503)
+            {
+                break response;
+            }
+            let delay = match response.headers().get(reqwest::header::RETRY_AFTER) {
+                None => Duration::from_millis(250 << attempt),
+                Some(value) => {
+                    let Some(seconds) = value
+                        .to_str()
+                        .ok()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .filter(|s| *s <= 10)
+                    else {
+                        break response;
+                    };
+                    Duration::from_secs(seconds)
+                }
+            };
+            drop(response);
+            attempt += 1;
+            tokio::time::sleep(delay).await;
+        };
         ensure!(
             response.status().is_success(),
             "model endpoint HTTP {}",
@@ -77,15 +111,22 @@ impl Model for Client {
                 data.extend_from_slice(&bytes);
             }
         }
-        let mut reply = if r.options.stream {
+        let reply = if r.options.stream {
             decoder.push(b"\n\n", emit)?;
             decoder.finish()?
         } else {
-            let reply = p.protocol.parse(serde_json::from_slice(&data)?)?;
-            emit(Update::Text(reply.text.clone()));
-            reply
+            p.protocol.parse(serde_json::from_slice(&data)?)?
         };
-        reply.origin = Some((p.endpoint.clone(), p.model.clone()));
+        let reply = p.bind(reply)?;
+        if r.options.output.is_some() && reply.calls.is_empty() {
+            ensure!(
+                serde_json::from_str::<serde_json::Value>(&reply.text).is_ok_and(|v| v.is_object()),
+                "structured response is not a JSON object"
+            );
+        }
+        if !r.options.stream {
+            emit(Update::Text(reply.text.clone()));
+        }
         emit(Update::Complete);
         Ok(reply)
     }

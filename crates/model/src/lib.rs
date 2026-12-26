@@ -1,7 +1,15 @@
 //! Explicit endpoint profiles. No global history or implicit cross-provider fallback.
 #![forbid(unsafe_code)]
 mod compile;
+mod history;
 mod http;
+pub use history::Exchange;
+mod profile;
+pub use profile::{
+    Compatibility, CompatibilityPatch, Effort, Plan, ProfilePatch, Provider, StructuredOutput,
+};
+mod usage;
+pub use usage::Usage;
 mod parse;
 mod registry;
 pub use registry::Models;
@@ -24,7 +32,7 @@ pub enum Protocol {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ProfilePatch")]
 pub struct Profile {
     pub endpoint: String,
     pub model: String,
@@ -43,6 +51,8 @@ pub struct Profile {
     pub continuation: bool,
     #[serde(default)]
     pub reasoning: Vec<String>,
+    #[serde(default)]
+    pub compat: Compatibility,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -52,6 +62,8 @@ pub struct Options {
     pub search: bool,
     pub effort: Option<String>,
     pub max_tokens: Option<u32>,
+    pub output: Option<StructuredOutput>,
+    pub retries: u8,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -67,10 +79,10 @@ pub struct Call {
     pub args: Value,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Reply {
     protocol: Protocol,
-    #[serde(skip)]
+    #[serde(default)]
     origin: Option<(String, String)>,
     pub text: String,
     pub calls: Vec<Call>,
@@ -80,7 +92,7 @@ pub struct Reply {
     native: Vec<Value>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Turn {
     pub reply: Reply,
     pub results: Vec<Value>,
@@ -115,6 +127,7 @@ pub struct Request {
     pub prompt: String,
     pub tools: Vec<Tool>,
     pub options: Options,
+    pub history: Vec<Exchange>,
     pub turns: Vec<Turn>,
 }
 

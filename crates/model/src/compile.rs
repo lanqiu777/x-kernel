@@ -5,46 +5,19 @@ use serde_json::{Value, json};
 impl Profile {
     pub fn compile(&self, r: &Request) -> Result<Value> {
         let opts = &r.options;
-        ensure!(!self.model.is_empty(), "missing model");
-        ensure!(
-            !self.deepseek || matches!(self.protocol, Chat | Responses),
-            "invalid DeepSeek protocol"
-        );
-        ensure!(!opts.stream || self.streaming, "streaming disabled");
-        ensure!(r.tools.is_empty() || self.tools, "tools disabled");
-        ensure!(
-            !opts.search || (self.web_search && self.protocol == Responses),
-            "unsupported built-in search"
-        );
-        ensure!(
-            !self.continuation || (self.protocol == Responses && !self.deepseek),
-            "server state unavailable"
-        );
-        for turn in &r.turns {
-            ensure!(
-                turn.reply.protocol == self.protocol,
-                "cannot replay across protocols"
-            );
-            if let Some((endpoint, model)) = &turn.reply.origin {
-                ensure!(
-                    endpoint == &self.endpoint && model == &self.model,
-                    "replay belongs to a different endpoint or model"
-                );
-            }
-        }
-        let limit = opts.max_tokens.unwrap_or(4096);
-        ensure!(limit > 0, "empty token budget");
+        let plan = self.negotiate(r)?;
+        let limit = plan.max_tokens;
         let mut body = json!({"model":self.model,"stream":opts.stream});
         let mut history = vec![];
         match self.protocol {
             Chat => {
-                body[if self.deepseek {
+                body[if plan.legacy_tokens {
                     "max_tokens"
                 } else {
                     "max_completion_tokens"
                 }] = json!(limit);
                 if !r.instructions.is_empty() {
-                    let role = if self.developer && !self.deepseek {
+                    let role = if plan.developer {
                         "developer"
                     } else {
                         "system"
@@ -70,33 +43,11 @@ impl Profile {
                 }
             }
         }
-        if let Some(e) = &opts.effort {
-            ensure!(self.reasoning.contains(e), "unsupported effort {e}");
-            match self.protocol {
-                Chat => {
-                    if self.deepseek && e == "none" {
-                        body["thinking"] = json!({"type":"disabled"});
-                    } else {
-                        if self.deepseek {
-                            body["thinking"] = json!({"type":"enabled"});
-                        }
-                        body["reasoning_effort"] = json!(e);
-                    }
-                }
-                Responses => body["reasoning"] = json!({"effort":e}),
-                Messages => {
-                    if e == "none" {
-                        body["thinking"] = json!({"type":"disabled"});
-                    } else {
-                        body["thinking"] = json!({"type":"adaptive"});
-                        body["output_config"] = json!({"effort":e});
-                    }
-                }
-                Gemini => {
-                    body["generationConfig"]["thinkingConfig"] =
-                        json!({"thinkingLevel":e.to_ascii_uppercase()})
-                }
-            }
+        if let Some(e) = &plan.effort {
+            e.apply(self, &mut body);
+        }
+        if let Some(output) = &opts.output {
+            output.apply(self.protocol, &mut body);
         }
         let mut tools = Vec::new();
         for t in &r.tools {
@@ -124,27 +75,7 @@ impl Profile {
                 json!(tools)
             };
         }
-        if self.continuation
-            && let Some(last) = r.turns.last()
-        {
-            body["previous_response_id"] = json!(
-                last.reply
-                    .response_id
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("missing response id"))?
-            );
-            self.results(last, &mut history)?;
-        } else {
-            history.push(if self.protocol == Gemini {
-                json!({"role":"user","parts":[{"text":r.prompt}]})
-            } else {
-                json!({"role":"user","content":r.prompt})
-            });
-            for turn in &r.turns {
-                history.extend(turn.reply.native.iter().cloned());
-                self.results(turn, &mut history)?;
-            }
-        }
+        self.replay(r, &mut body, &mut history)?;
         body[match self.protocol {
             Responses => "input",
             Gemini => "contents",
@@ -153,7 +84,7 @@ impl Profile {
         Ok(body)
     }
 
-    fn results(&self, turn: &Turn, history: &mut Vec<Value>) -> Result<()> {
+    pub(crate) fn results(&self, turn: &Turn, history: &mut Vec<Value>) -> Result<()> {
         ensure!(
             turn.reply.calls.len() == turn.results.len(),
             "mismatched tool results"

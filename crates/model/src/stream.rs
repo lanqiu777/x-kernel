@@ -13,6 +13,9 @@ pub struct Decoder {
     args: BTreeMap<u64, String>,
     open_blocks: BTreeSet<u64>,
     done: bool,
+    ended: bool,
+    skip_lf: bool,
+    size: usize,
 }
 
 fn append(v: &mut Value, s: &Value) {
@@ -41,19 +44,34 @@ impl Decoder {
             args: BTreeMap::new(),
             open_blocks: BTreeSet::new(),
             done: false,
+            ended: false,
+            skip_lf: false,
+            size: 0,
         }
     }
     pub fn push(&mut self, bytes: &[u8], emit: &mut dyn FnMut(Update)) -> Result<()> {
         for b in bytes {
-            if *b != b'\n' {
+            self.size += 1;
+            ensure!(
+                self.size <= 16 * 1024 * 1024 + 4,
+                "model response too large"
+            );
+            if std::mem::take(&mut self.skip_lf) && *b == b'\n' {
+                continue;
+            }
+            self.skip_lf = *b == b'\r';
+            if !self.skip_lf && *b != b'\n' {
                 self.buffer.push(*b);
                 continue;
             }
             let data = std::mem::take(&mut self.buffer);
-            let line = std::str::from_utf8(&data)?.trim_end_matches('\r');
+            let line = std::str::from_utf8(&data)?.trim_start_matches('\u{feff}');
             if line.is_empty() && !self.lines.is_empty() {
                 let raw = std::mem::take(&mut self.lines).join("\n");
+                ensure!(!self.ended, "data after stream terminator");
                 if raw == "[DONE]" {
+                    ensure!(self.done, "premature stream terminator");
+                    self.ended = true;
                     continue;
                 }
                 let v: Value = serde_json::from_str(&raw)?;
@@ -66,6 +84,16 @@ impl Decoder {
     }
     fn consume(&mut self, v: Value, emit: &mut dyn FnMut(Update)) -> Result<()> {
         ensure!(v["error"].is_null(), "provider stream error");
+        if self.done {
+            ensure!(
+                self.protocol == Protocol::Chat
+                    && v["choices"] == json!([])
+                    && v["usage"].is_object(),
+                "data after terminal event"
+            );
+            self.body["usage"] = v["usage"].clone();
+            return Ok(());
+        }
         let text = |s: &Value, emit: &mut dyn FnMut(Update)| {
             if let Some(s) = s.as_str() {
                 emit(Update::Text(s.into()));
