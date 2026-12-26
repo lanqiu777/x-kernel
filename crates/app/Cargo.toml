@@ -14,3 +14,5 @@ serde_json.workspace = true
 x-agent.workspace = true
 x-model.workspace = true
 x-tools.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 pub use rpc::{Server, ServerConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub use skills::Skills;
+pub use skills::{Metadata, Skills};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, RwLock, Weak},
