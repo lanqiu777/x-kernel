@@ -13,6 +13,9 @@ def main():
         page = browser.new_page(viewport={"width": 1270, "height": 800})
         page.set_default_timeout(8000)
         errors = []
+        page.on("response", lambda response: errors.append(
+            f"{response.status} {response.url.split('#')[0]}"
+        ) if response.status >= 400 else None)
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
 
@@ -26,6 +29,7 @@ def main():
         page.goto(url)
         expect(page.get_by_text("本地服务已连接")).to_be_visible()
         assert "#" not in page.url
+        assert page.locator('link[rel="icon"]').get_attribute("href").startswith("data:image/svg+xml")
         capture("home")
         button("整理发布清单").click()
         field = page.get_by_role("textbox", name="输入消息")
