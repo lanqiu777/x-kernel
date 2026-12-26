@@ -24,7 +24,7 @@
 }
 ```
 
-Profile 声明端点具备的能力，options 描述本次请求。权限和声明分开处理。未声明的能力默认关闭。请求不满足声明时返回错误，不自动降级。模型注册表 Models::select 可以按调用方给定的顺序选择兼容客户端。CLI 按主任务与子任务明确分配客户端。已经开始的工具调用序列不会切换模型。
+Profile 声明端点具备的能力，options 描述本次请求。权限和声明分开处理。旧式兼容配置默认关闭可选能力。使用[供应商预设](model.md)时会继承预设值。请求不满足声明时返回错误，不自动降级。模型注册表 Models::select 可以按调用方给定的顺序选择兼容客户端。CLI 按主任务与子任务明确分配客户端。已经开始的工具调用序列不会切换模型。
 
 ## 协议矩阵
 
@@ -58,6 +58,28 @@ Profile 声明端点具备的能力，options 描述本次请求。权限和声�
 
 将这些字段合并到已有配置，并将 executable 换成本机可信的绝对路径。示例从仓库根目录启动。工具按服务名加双下划线命名。未列入 allow 的工具不可见且调用被拒绝。delegate 由单独的开关与深度限制控制。Skills 只读取配置指定的直接子目录中的 SKILL.md，每份至多 64 KiB。
 
-支持 MCP stdio 2025-06-18 子集，覆盖初始化、分页工具清单和工具调用。每个连接串行处理请求。取消或传输错误时放弃连接以隔离迟到的响应，重建插件才能重新连接。子进程清空环境变量，但仍有操作系统授予的文件和网络权限。请在独立受限环境内运行第三方服务。
+支持 [MCP stdio 版本协商](mcp.md)，覆盖初始化和分页的工具、资源、提示目录。每个连接串行处理请求。取消或传输错误时放弃连接以隔离迟到的响应，重建插件才能重新连接。子进程清空环境变量，但仍有操作系统授予的文件和网络权限。请在独立受限环境内运行第三方服务。
 
 工具输入支持 object、array、string、integer、number、boolean、null，以及 properties、required、items、enum 和布尔 additionalProperties。引用和组合等不支持的关键字会导致注册失败。Tool 实现仍需自行验证业务语义和访问范围。权限撤销只影响后续调用。
+
+## 角色覆盖和离线检查
+
+`x-app check profiles/team.json` 输出每个角色的协议、模型、工具与团队开关、流式选项和输出上限。它不会请求模型、启动 MCP 或读取技能与工作区内容。目录存在性、真实工具清单和文件权限在挂载时验证。角色内的 `options` 整体替代全局选项，省略该对象则沿用全局值。显式配置 `roles.worker` 可限制默认工作角色的权限。
+
+## 按需技能
+
+顶层 `skills` 仍可预加载正文。顶层 `available_skills` 只把元数据放入提示，再通过 `load_skill` 请求正文或引用。具名角色只使用角色 `skills` 中列出的按需技能，必须是顶层 `available_skills` 的子集。未配置的默认工作角色继承全局设置。
+
+每个子目录中放置 SKILL.md，可以直接使用纯文本，或添加如下元数据。目录名必须与 name 相同。发现阶段读取文件并解析元数据，按需使用时重新读取正文。每个引用文件也受 64 KiB 限制。
+
+```markdown
+---
+name: report
+description: Format a release summary
+requires: [summary]
+references: [references/example.md]
+---
+Keep the release summary short.
+```
+
+将 summary 和 report 同时加入授权列表。依赖会先排序，缺少授权或遇到依赖环时安装失败。加载正文使用 `{"name":"report"}`，加载声明过的引用使用 `{"name":"report","reference":"references/example.md"}`。技能不会执行脚本。目录内容和引用均应由可信维护者管理。

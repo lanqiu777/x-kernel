@@ -1,0 +1,27 @@
+{
+  "model": {
+    "protocol": "chat",
+    "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    "model": "local",
+    "tools": true
+  },
+  "instructions": "Coordinate a documentation check. Use spawn to assign one section per reader. Gather their results and include the relevant line numbers.",
+  "team": true,
+  "delegate": true,
+  "roles": {
+    "worker": {},
+    "reader": {
+      "instructions": "Read the assigned documents and return a concise summary with file aliases and line numbers.",
+      "team": true,
+      "skills": ["summary"],
+      "allow": ["workspace_list", "workspace_read", "workspace_find"],
+      "options": {"max_tokens": 2048}
+    }
+  },
+  "workspace": {"files": {"guide": "README.md", "runtime": "docs/runtime.md"}},
+  "allow": ["workspace_list", "workspace_read", "workspace_find"],
+  "skill_root": "fixtures/skills",
+  "available_skills": ["summary"],
+  "policy": {"history_bytes": 262144, "request_bytes": 1048576, "tool_bytes": 65536},
+  "limits": {"agents": 8, "parallel": 3, "depth": 2, "steps": 48}
+}

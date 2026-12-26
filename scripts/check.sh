@@ -5,6 +5,7 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
+target/debug/x-app check profiles/team.json
 cargo run --locked --example shared
 cargo run --locked --example live
 cargo run --locked -p x-review < fixtures/report.json

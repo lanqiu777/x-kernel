@@ -2,9 +2,11 @@
 
 一个可以独立嵌入 Rust 应用的插件内核，附带多 Agent 调度器、模型协议适配器、工具宿主和一个可运行的 CLI。只依赖根包时，无须引入 HTTP 客户端、模型 SDK 或会话存储。
 
+先看[十项实现与验收清单](docs/status.md)。如果你要接入一个已有 Rust 应用，可以直接从 [LiveHost 示例](examples/live.rs) 开始。如果你要运行团队，先读[角色与消息](docs/team.md)。
+
 ## 五分钟验证
 
-使用 Rust stable、Clippy、rustfmt、Python 3.10+ 和 Bash。首次构建需要下载 Cargo 依赖。测试只连接本机回环地址，不需要模型密钥。
+使用 Rust stable、Clippy、rustfmt、C 编译器、Python 3.10+ 和 Bash。SQLite 随 x-app 构建。首次构建需要下载 Cargo 依赖。测试只连接本机回环地址，不需要模型密钥。
 
 ```sh
 git clone https://github.com/lanqiu777/x-kernel.git
@@ -20,11 +22,11 @@ bash scripts/check.sh
 
 | 包 | 主要入口 | 负责的状态 |
 | --- | --- | --- |
-| [x-kernel](src/lib.rs) | Kernel、Catalog、Context、Scope、Hook | 插件依赖、服务、任务、可撤销注册、配置换代 |
+| [x-kernel](src/lib.rs) | Kernel、LiveHost、Catalog、Context、Scope、Hook | 插件依赖、服务、任务、可撤销注册、配置换代 |
 | [x-agent](crates/agent/src/lib.rs) | Runtime、Team、Handle、Driver | Agent 实例、邮箱、调度、预算和检查点 |
 | [x-model](crates/model/src/lib.rs) | Profile、Models、Client、Decoder | 请求编译、HTTP、SSE、原生工具续接 |
-| [x-tools](crates/tools/src/lib.rs) | Registry、ServerConfig、Skills | 工具权限、MCP stdio 子进程、技能文档 |
-| [x-app](crates/app/src/lib.rs) | Config、ModelDriver、CLI | 主模型与工作模型、指令、委派和工具循环 |
+| [x-tools](crates/tools/src/lib.rs) | Registry、ServerConfig、Skills、Workspace | 工具权限、MCP stdio 子进程、技能文档 |
+| [x-app](crates/app/src/lib.rs) | Config、ModelDriver、DriverHooks、Journal、CLI | 主模型与工作模型、指令、委派和工具循环 |
 | [x-review](crates/review/src/lib.rs) | summarize | 已有审查报告的分组、摘录和来源索引 |
 
 ```mermaid
@@ -44,12 +46,17 @@ flowchart TD
 [本地示例配置](profiles/chat.json) 指向本机 8080 端口，要求该地址已运行支持工具调用和 SSE 的兼容服务。下面的路径供演示使用，实际工作请为每个运行分配私有目录。
 
 ```sh
+umask 077
 mkdir -p .runs
+cargo run --locked -p x-app -- check profiles/team.json
 cargo run --locked -p x-app -- run profiles/chat.json .runs/demo.json "Summarize our release checklist"
 cargo run --locked -p x-app -- resume profiles/chat.json .runs/demo.json
+cargo run --locked -p x-app -- trace .runs/demo.json
 ```
 
-执行过程中从标准输入发送一行文本可以引导主 Agent。支持 `/pause`、`/resume`、`/cancel`。暂停在调度边界生效，取消会传递给后代。嵌入式使用可以通过 Handle 精确指定接收者。
+[团队配置](profiles/team.json) 提供主角色、受限读者和空权限工作角色。用 `check` 查看每个角色的模型能力与调用选项。用 `run` 启动时从标准输入发送普通文本可以引导主 Agent，也可输入 `/agents`、`/inspect 2`、`/send 2 补充材料`、`/pause 2`、`/resume 2` 或 `/cancel 2`。
+
+运行会生成 JSON 视图、同路径加 `.sqlite` 的会话数据库和 `.lock` 锁文件。数据库保存私有模型历史、工具参数和结果。请放在私有目录内，停止运行后将 JSON 与数据库一起备份。恢复以数据库为准。
 
 ## 整理已有审查结果
 
@@ -62,8 +69,11 @@ cargo run --locked -p x-review < fixtures/report.json
 ## 继续阅读
 
 - [内核契约与验收标准](docs/kernel.md)
+- [运行中的插件更新和局部服务](docs/plugins.md)
 - [调度、恢复和故障语义](docs/runtime.md)
 - [模型配置、协议边界和工具权限](docs/providers.md)
+- [供应商预设、能力协商与回放](docs/model.md)
+- [MCP stdio 服务](docs/mcp.md)、[只读工作区](docs/workspace.md)和 [Python 工具 SDK](docs/sdk.md)
 - [测试与工程约定](CONTRIBUTING.md)
 
 当前版本适用于单进程运行与可信扩展。没有操作系统沙箱、分布式租约或跨进程恰好一次执行保证。外部工具必须自行处理重复请求，生产使用前请阅读上述恢复和权限说明。
