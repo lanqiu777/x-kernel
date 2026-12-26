@@ -4,6 +4,8 @@
 
 **[中文 Wiki](docs/wiki/Home.md)** · [架构地图](docs/wiki/Architecture.md) · [会话 SDK](docs/wiki/Sessions.md) · [本地会话台](docs/wiki/Studio.md) · [实现与验收清单](docs/status.md)
 
+Studio 使用 React 19、TypeScript、TanStack Query 和 Vite。已编译的网页和九章 Wiki 随 Rust 一起发布。启动后可从侧栏进入「开发者 Wiki」。[修改前端时使用 pnpm](docs/wiki/Studio.md)。
+
 ## 先体验一次对话
 
 已安装 Rust stable、C 编译器和 Python 3.10+ 时，在仓库根目录运行以下命令，打开终端打印的完整本机链接。

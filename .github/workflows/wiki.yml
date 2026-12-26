@@ -6,6 +6,8 @@ on:
       - 'docs/wiki/**'
       - 'scripts/wiki.py'
       - '.github/workflows/wiki.yml'
+  # The first Home page initializes the separate .wiki.git repository.
+  gollum:
   workflow_dispatch:
 
 permissions:
@@ -41,8 +43,8 @@ jobs:
           export GIT_TERMINAL_PROMPT=0
           if ! git clone "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "$wiki" 2>"$RUNNER_TEMP/clone.log"; then
             if grep -qi 'repository .*not found\|repository not found' "$RUNNER_TEMP/clone.log"; then
-              hint='No accessible Wiki repository. Create Home with "# x-kernel" in the Wiki tab, check permissions, then rerun this workflow. The in-tree manual is available in docs/wiki.'
-              echo "::notice::$hint"
+              hint='No accessible Wiki repository. Create Home with "# x-kernel" in the Wiki tab, check permissions, then check the automatic sync triggered by the page edit. The in-tree manual is available in docs/wiki.'
+              echo "::warning::$hint"
               echo "$hint" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi

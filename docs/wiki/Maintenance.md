@@ -16,7 +16,7 @@
 | Studio | `python3 scripts/studio.py` | 授权失败、追问、暂停、恢复、取消、重新发现会话 |
 | 本 Wiki | `python3 scripts/wiki.py --check` | 章节能从首页和侧栏访问，站内文件与源码链接可解析 |
 
-浏览器交互另按 [Studio 入门](Studio.md) 手动验收。重点检查中文输入法、窄屏导航、两个会话快速切换、刷新后重选、已失败会话的新建入口。HTTP 用例不覆盖布局或键盘操作。
+前端 CI 会执行 [Studio 构建检查](Studio.md) 和 [Chromium 交互测试](../../scripts/studio_browser.py)。需要本地复现浏览器检查时，在构建后安装 Python Playwright 和 Chromium，执行 `python3 scripts/studio_browser.py`。也可通过 `CHROMIUM_BIN` 指定可执行文件。重点检查中文输入法、窄屏导航、两个会话快速切换、刷新后重选、已失败会话的新建入口。HTTP 用例不覆盖布局或键盘操作。
 
 ## 维护文档
 
@@ -32,7 +32,7 @@ ls "$out"
 
 原生 Wiki 需要独立的 Git 仓库。首次使用时若仓库还不存在，在 GitHub 的 Wiki 标签页创建正文只有 `# x-kernel` 的 Home 页。已有手写主页时先保留其内容并人工合并。发布工具会拒绝覆盖手写页面、被手动修改的导出页或符号链接。它也不会删除其他页面。
 
-[publish wiki 工作流](../../.github/workflows/wiki.yml) 在主分支的文档或发布脚本变动时尝试同步。首次初始化后，可从 Actions 手动运行该工作流。查看任务摘要区分发布成功、内容一致和 Wiki 仓库不可访问。工作流不会强制推送。
+[publish wiki 工作流](../../.github/workflows/wiki.yml) 在主分支的文档或发布脚本变动、GitHub Wiki 页面创建或编辑时尝试同步。创建 Home 会触发首次同步。也可从 Actions 手动运行该工作流。查看任务摘要区分发布成功、内容一致和 Wiki 仓库不可访问。工作流不会强制推送。
 
 配置好 Wiki 仓库的写权限后，也可在本地执行以下同步步骤。主仓库的文档提交仍是内容来源。
 
