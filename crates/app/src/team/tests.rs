@@ -47,6 +47,10 @@ fn driver() -> ModelDriver {
         ..Default::default()
     };
     ModelDriver {
+        journal: None,
+        profile_key: String::new(),
+        library: Default::default(),
+        policy: Default::default(),
         model: Arc::new(Script::default()),
         worker: None,
         stream: Default::default(),

@@ -21,7 +21,7 @@ class Model(BaseHTTPRequestHandler):
         assert "authorization" not in self.headers
         messages = req["messages"]
         assert "retain source references" in messages[0]["content"]
-        task = json.loads(messages[1]["content"])
+        task = json.loads(next(m["content"] for m in reversed(messages) if m["role"] == "user"))
         assert req["model"] == ("local" if task["task"] == "team" else "worker")
         if task["inbox"]:
             assert len(task["inbox"]) == 2

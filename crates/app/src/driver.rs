@@ -1,3 +1,4 @@
+use crate::{Journal, Library, Policy, Step, library, session::Accounting};
 use crate::{RoleConfig, team};
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
@@ -6,6 +7,7 @@ use std::collections::BTreeMap;
 use std::{sync::Arc, time::Duration};
 use x_agent::{Action, Agent, Driver};
 use x_kernel::Event;
+use x_model::Exchange;
 use x_model::{Model, Options, Request, Tool, Turn};
 use x_tools::Registry;
 
@@ -16,6 +18,10 @@ pub struct StreamEvent {
 }
 
 pub struct ModelDriver {
+    pub journal: Option<Journal>,
+    pub profile_key: String,
+    pub library: Library,
+    pub policy: Policy,
     pub model: Arc<dyn Model>,
     pub worker: Option<Arc<dyn Model>>,
     pub stream: Arc<Event<StreamEvent>>,
@@ -46,7 +52,7 @@ impl ModelDriver {
         ensure!(
             !tools
                 .iter()
-                .any(|t| team::RESERVED.contains(&t.name.as_str())),
+                .any(|t| t.name == library::READ || team::RESERVED.contains(&t.name.as_str())),
             "reserved team tool name"
         );
         tools.extend(team::tools(self, agent)?);
@@ -55,10 +61,11 @@ impl ModelDriver {
             instructions.push('\n');
             instructions.push_str(&role.instructions);
         }
+        self.add_skills(agent, &mut tools, &mut instructions)?;
         Ok(Request {
             instructions,
             prompt: json!({"id":agent.id,"parent":agent.parent,"role":agent.role,
-                "task":agent.task,"history":agent.history,"inbox":agent.inbox})
+                "task":agent.task,"history":if agent.memory.is_null(){&agent.history[..]}else{&[][..]},"inbox":agent.inbox})
             .to_string(),
             options: self.options.clone(),
             tools,
@@ -70,47 +77,111 @@ impl ModelDriver {
 #[async_trait]
 impl Driver for ModelDriver {
     async fn step(&self, agent: Agent) -> Result<Action> {
-        let mut request = self.prepare(&agent)?;
+        match &self.journal {
+            Some(db) => self.execute(agent, db).await,
+            None => self.execute(agent, &Journal::memory()?).await,
+        }
+    }
+    async fn step_scoped(&self, agent: Agent, owner: &x_kernel::Scope) -> Result<Action> {
+        if let Some(db) = &self.journal {
+            return self.execute(agent, db).await;
+        }
+        // Ephemeral mounts can serve several independent teams, all with
+        // identical numeric ids. Never cache these journals on the driver.
+        if owner.service::<Journal>().is_err() {
+            owner.provide(Journal::memory()?)?;
+        }
+        let db = owner.service::<Journal>()?;
+        self.execute(agent, &db).await
+    }
+}
+
+impl ModelDriver {
+    async fn execute(&self, agent: Agent, db: &Journal) -> Result<Action> {
+        let step = Step {
+            agent: agent.id,
+            turn: agent.turns,
+        };
+        let mut req = self.prepare(&agent)?;
+        req.history = db.history(step, self.policy.history_bytes).await?;
+        let mut accounting: Accounting = if agent.memory.is_null() {
+            Accounting::default()
+        } else {
+            serde_json::from_value(agent.memory.clone())?
+        };
         let model = if agent.depth == 0 {
             &self.model
         } else {
             self.worker.as_ref().unwrap_or(&self.model)
         };
         for round in 0..self.max_calls {
-            let reply = model
-                .generate(&request, &mut |update| {
-                    self.stream.emit(&StreamEvent {
-                        agent: agent.id,
-                        round,
-                        update,
-                    })
+            accounting.check(&self.policy)?;
+            let key = self.policy.prepare(&self.profile_key, &mut req)?;
+            let reply = db
+                .once(step, format!("model.{round}"), key, async {
+                    model
+                        .generate(&req, &mut |update| {
+                            self.stream.emit(&StreamEvent {
+                                agent: agent.id,
+                                round,
+                                update,
+                            })
+                        })
+                        .await
                 })
                 .await?;
+            accounting.record(reply.tokens());
             if reply.calls.is_empty() {
-                return Ok(Action::Finish(reply.text));
+                let action = Action::Finish(reply.text.clone());
+                db.remember(step, Exchange::new(req.prompt, req.turns, reply)?)
+                    .await?;
+                return Ok(Action::Record(
+                    serde_json::to_value(accounting)?,
+                    Box::new(action),
+                ));
             }
             ensure!(reply.calls.len() <= 16, "too many tools in one response");
             for call in &reply.calls {
                 ensure!(
-                    request.tools.iter().any(|t| t.name == call.name),
+                    req.tools.iter().any(|t| t.name == call.name),
                     "undeclared tool {}",
                     call.name
                 );
                 if let Some(action) = team::parse(self, &agent, call)? {
                     ensure!(reply.calls.len() == 1, "team actions must be issued alone");
-                    return Ok(action);
+                    req.turns
+                        .push(Turn::new(reply, vec![json!({"submitted":true})])?);
+                    db.remember(step, Exchange::tools(req.prompt, req.turns)?)
+                        .await?;
+                    return Ok(Action::Record(
+                        serde_json::to_value(accounting)?,
+                        Box::new(action),
+                    ));
                 }
             }
             ensure!(round + 1 < self.max_calls, "model round limit reached");
+            accounting.check(&self.policy)?;
             let mut outputs = vec![];
-            for call in &reply.calls {
-                let output = self
-                    .tools
-                    .invoke(&call.name, call.args.clone(), Duration::from_secs(30))
+            for (i, call) in reply.calls.iter().enumerate() {
+                let value = db
+                    .once(
+                        step,
+                        format!("tool.{round}.{i}"),
+                        serde_json::to_string(call)?,
+                        async {
+                            if call.name == library::READ {
+                                self.read_skill(&agent, call).await
+                            } else {
+                                self.tools
+                                    .invoke(&call.name, call.args.clone(), Duration::from_secs(30))
+                                    .await
+                            }
+                        },
+                    )
                     .await?;
-                outputs.push(output);
+                outputs.push(self.policy.bound(value)?);
             }
-            request.turns.push(Turn::new(reply, outputs)?);
+            req.turns.push(Turn::new(reply, outputs)?);
         }
         anyhow::bail!("model round limit reached")
     }

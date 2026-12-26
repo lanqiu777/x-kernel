@@ -1,6 +1,12 @@
 //! Assembly boundary for the reusable kernel, tools, models and team scheduler.
 #![forbid(unsafe_code)]
 mod driver;
+mod journal;
+mod library;
+mod session;
+pub use journal::{Durable, Journal, Step};
+pub use library::Library;
+pub use session::Policy;
 mod team;
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
@@ -41,6 +47,10 @@ pub struct Config {
     #[serde(default)]
     pub skills: Vec<String>,
     pub skill_root: Option<PathBuf>,
+    #[serde(default)]
+    pub available_skills: Vec<String>,
+    #[serde(default)]
+    pub policy: Policy,
     #[serde(default = "rounds")]
     pub max_calls: usize,
     #[serde(default)]
@@ -60,6 +70,16 @@ impl Config {
         kernel: &mut Kernel,
         key: String,
     ) -> Result<Option<x_kernel::Generation>> {
+        self.mount_with_journal(kernel, key, None).await
+    }
+    pub async fn mount_with_journal(
+        mut self,
+        kernel: &mut Kernel,
+        key: String,
+        journal: Option<Journal>,
+    ) -> Result<Option<x_kernel::Generation>> {
+        self.policy.validate()?;
+        let profile_key = serde_json::to_string(&(&self.model, &self.worker))?;
         ensure!(
             (1..=64).contains(&self.max_calls),
             "max_calls outside 1..64"
@@ -75,7 +95,11 @@ impl Config {
                 ..Default::default()
             })?;
             ensure!(
-                profile.tools || (!self.team && !self.delegate && self.allow.is_empty()),
+                profile.tools
+                    || (!self.team
+                        && !self.delegate
+                        && self.allow.is_empty()
+                        && self.available_skills.is_empty()),
                 "tool use is disabled on {}",
                 profile.model
             );
@@ -88,21 +112,37 @@ impl Config {
             models.insert("worker", Client::new(worker, key)?)?;
         }
         models.insert("root", Client::new(self.model, key)?)?;
-        let mut instructions = self.instructions;
-        if !self.skills.is_empty() {
-            let skills = Skills::discover(
+        let mut library = Library::default();
+        if !self.skills.is_empty()
+            || !self.available_skills.is_empty()
+            || self.roles.values().any(|r| !r.skills.is_empty())
+        {
+            let catalog = Skills::discover(
                 &self
                     .skill_root
                     .ok_or_else(|| anyhow::anyhow!("missing skill_root"))?,
             )
             .await?;
-            for name in self.skills {
-                instructions.push('\n');
-                instructions.push_str(&skills.load(&name).await?);
+            for name in catalog.order(&self.skills)? {
+                library.shared.push('\n');
+                library.shared.push_str(&catalog.load(&name).await?);
             }
+            library.available = catalog.order(&self.available_skills)?;
+            for role in self.roles.values_mut() {
+                ensure!(
+                    role.skills.iter().all(|n| library.available.contains(n)),
+                    "role requests unavailable skill"
+                );
+                role.skills = catalog.order(&role.skills)?;
+            }
+            library.catalog = catalog;
         }
         let plugin = Loop {
-            instructions,
+            instructions: self.instructions,
+            profile_key,
+            policy: self.policy,
+            library,
+            journal,
             options: self.options,
             max_calls: self.max_calls,
             delegate: self.delegate,
@@ -121,6 +161,10 @@ impl Config {
     }
 }
 struct Loop {
+    journal: Option<Journal>,
+    profile_key: String,
+    library: Library,
+    policy: Policy,
     instructions: String,
     options: Options,
     max_calls: usize,
@@ -143,6 +187,10 @@ impl Plugin for Loop {
         ctx.provide(stream.clone())?;
         let models = ctx.require::<Models>()?;
         let driver = ModelDriver {
+            journal: self.journal.clone(),
+            library: self.library.clone(),
+            profile_key: self.profile_key.clone(),
+            policy: self.policy.clone(),
             model: models.get("root")?,
             worker: models
                 .get("worker")
