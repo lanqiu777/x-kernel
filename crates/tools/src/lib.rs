@@ -3,6 +3,7 @@
 mod rpc;
 mod schema;
 mod skills;
+mod workspace;
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
 pub use rpc::{Server, ServerConfig};
@@ -14,6 +15,7 @@ use std::{
     sync::{Arc, RwLock, Weak},
     time::Duration,
 };
+pub use workspace::Workspace;
 use x_kernel::{Context, Event, Hook, Manifest, Plugin, Scope};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
