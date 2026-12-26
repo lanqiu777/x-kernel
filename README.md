@@ -1,8 +1,22 @@
 # x-kernel
 
-一个可以独立嵌入 Rust 应用的插件内核，附带多 Agent 调度器、模型协议适配器、工具宿主和一个可运行的 CLI。只依赖根包时，无须引入 HTTP 客户端、模型 SDK 或会话存储。
+一个可以独立嵌入 Rust 应用的插件内核，附带多 Agent 调度器、模型协议适配器、工具宿主、会话 SDK、CLI 和本地网页会话台。只依赖根包时，无须引入 HTTP 客户端、模型 SDK 或会话存储。
 
-先看[十项实现与验收清单](docs/status.md)。如果你要接入一个已有 Rust 应用，可以直接从 [LiveHost 示例](examples/live.rs) 开始。如果你要运行团队，先读[角色与消息](docs/team.md)。
+**[中文 Wiki](docs/wiki/Home.md)** · [架构地图](docs/wiki/Architecture.md) · [会话 SDK](docs/wiki/Sessions.md) · [本地会话台](docs/wiki/Studio.md) · [实现与验收清单](docs/status.md)
+
+## 先体验一次对话
+
+已安装 Rust stable、C 编译器和 Python 3.10+ 时，在仓库根目录运行以下命令，打开终端打印的完整本机链接。
+
+```sh
+python3 scripts/studio_demo.py
+```
+
+演示会自动构建 Studio 并启动本机回显服务，不需要密钥或预先运行的模型。试着发送两句话、查看 Agent 与事件、在侧栏切换会话。演示数据随进程退出清除。
+
+在 Mac 上连接 DeepSeek 并保留会话，运行 `zsh scripts/studio.zsh`，按提示隐藏输入 API Key。会话保存在 `.runs/studio-deepseek`，会产生真实的模型调用。不要分享启动链接。其他配置和使用边界见[会话台指南](docs/wiki/Studio.md)。
+
+只嵌入内核时可从 [LiveHost 示例](examples/live.rs) 开始。希望复用模型和工具时看 [Rust 会话示例](crates/app/examples/session.rs)。团队开发参考[角色与消息](docs/team.md)。
 
 ## 五分钟验证
 
@@ -26,12 +40,14 @@ bash scripts/check.sh
 | [x-agent](crates/agent/src/lib.rs) | Runtime、Team、Handle、Driver | Agent 实例、邮箱、调度、预算和检查点 |
 | [x-model](crates/model/src/lib.rs) | Profile、Models、Client、Decoder | 请求编译、HTTP、SSE、原生工具续接 |
 | [x-tools](crates/tools/src/lib.rs) | Registry、ServerConfig、Skills、Workspace | 工具权限、MCP stdio 子进程、技能文档 |
-| [x-app](crates/app/src/lib.rs) | Config、ModelDriver、DriverHooks、Journal、CLI | 主模型与工作模型、指令、委派和工具循环 |
+| [x-app](crates/app/src/lib.rs) | Application、Session、ModelDriver、Journal、CLI | 主模型与工作模型、指令、委派和工具循环 |
+| [x-studio](crates/studio/src/main.rs) | Studio、会话 HTTP 接口与内嵌页面 | 本机访问控制、会话索引、运行句柄和并发名额 |
 | [x-review](crates/review/src/lib.rs) | summarize | 已有审查报告的分组、摘录和来源索引 |
 
 ```mermaid
 flowchart TD
-    CLI["x-app"] --> A["x-agent"]
+    UI["x-studio"] --> CLI["x-app"]
+    CLI --> A["x-agent"]
     CLI --> M["x-model"]
     CLI --> T["x-tools"]
     A --> K["x-kernel"]
@@ -84,6 +100,7 @@ cargo run --locked -p x-app -- trace .runs/demo.json
 ### 重复运行时如何选择
 
 - **查看或继续原任务**。使用上面的 `resume` 子命令。也可以在原来的 `run` 命令末尾加 `--resume`，此时任务文本必须与保存的原任务完全一致。省略任务文本的 `run PROFILE CHECKPOINT --resume` 也可以恢复。找不到会话时不会自动新建。
+- **成功后继续追问**。使用 `cargo run --locked -p x-app -- follow-up profiles/chat.json .runs/demo.json "只保留回滚步骤"`。沿用原模型历史、子任务记录与剩余预算。
 - **重新执行任务**。用新的检查点路径。原路径下的 JSON 或 SQLite 文件只要有一个存在，`run` 就会拒绝覆盖。仅有 `.lock` 文件不会阻止新建。
 - **原会话已结束**。恢复会显示保存的结果或错误。首次连接模型失败也可能留下已失败的会话。确认示例配置中的 `127.0.0.1:8080` 模型服务可用后，再另选路径启动。`check` 只检查配置，不探测服务。
 

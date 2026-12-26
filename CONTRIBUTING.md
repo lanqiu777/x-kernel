@@ -33,3 +33,9 @@ bash scripts/check.sh
 - [实时引导与角色隔离](scripts/team.py)
 - [调用日志和进程中断](scripts/recovery.py)
 - [Python SDK 子进程测试](sdk/python/check.py)
+
+## 会话与文档
+
+保持 CLI 和 Studio 共用 [Application 与 Session](docs/wiki/Sessions.md) 的执行语义。运行中的控制必须经由 Handle 进入调度器。页面只应消费明确选择的字段，不应直接序列化整个 Snapshot、模型历史或原始错误。
+
+公开入口、配置和故障语义有变化时，同步维护 [中文 Wiki](docs/wiki/Home.md)。执行 `python3 scripts/wiki.py --check` 核对目录和链接。按模块选择测试或导出到原生 Wiki 时参考[维护指南](docs/wiki/Maintenance.md)。

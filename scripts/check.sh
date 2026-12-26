@@ -15,3 +15,4 @@ python3 scripts/recovery.py
 python3 sdk/python/check.py
 python3 scripts/team.py
 python3 scripts/studio.py
+python3 scripts/wiki.py --check

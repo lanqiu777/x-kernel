@@ -84,4 +84,4 @@ fn deny_spawn(session: &Session) -> Result<Scope> {
 
 用 `python3 sdk/python/check.py` 验证子进程协议，用 `cargo test --locked -p x-tools` 检查撤权、参数、资源和取消，再运行 [team.py](../../scripts/team.py) 验证跨层协作。
 
-下一章 · [会话持久化与故障恢复](Persistence.md)
+下一章 · [应用装配与会话 API](Sessions.md)
