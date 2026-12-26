@@ -250,3 +250,28 @@ async fn crash_replays_original_mailbox_prefix_and_preserves_step_budget() -> Re
     assert_eq!(state.agents[&1].status, Status::Done("ok".into()));
     Ok(())
 }
+
+struct FailingOwner;
+#[async_trait]
+impl Driver for FailingOwner {
+    async fn step(&self, a: Agent) -> Result<Action> {
+        match (a.id, a.turns) {
+            (1, 0) => Ok(Action::Spawn(vec![assignment("reader")])),
+            (2, 0) => Ok(Action::Wait),
+            (1, 1) => anyhow::bail!("supervisor failed"),
+            _ => panic!("unexpected dispatch"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn owner_failure_releases_waiting_children_even_with_open_controls() -> Result<()> {
+    let (team, handle) = runtime(FailingOwner, 1).team(Snapshot::new("root"))?;
+    let state = timeout(Duration::from_secs(2), team.run(&Memory)).await??;
+    assert!(state.complete());
+    assert!(matches!(state.agents[&1].status, Status::Failed(_)));
+    assert_eq!(state.agents[&2].status, Status::Cancelled);
+    assert!(state.in_flight.is_empty());
+    drop(handle);
+    Ok(())
+}

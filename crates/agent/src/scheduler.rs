@@ -98,6 +98,9 @@ impl Team {
                 .collect();
             ready.sort_unstable();
             for (_, _, id) in ready.into_iter().take(l.parallel - active.len()) {
+                if self.state.agents[&id].status.terminal() {
+                    continue;
+                }
                 let mut agent = self.state.agents[&id].clone();
                 if let Some(&prefix) = self.state.in_flight.get(&id) {
                     // A previous process saved this dispatch before committing it.
@@ -106,7 +109,7 @@ impl Team {
                 } else {
                     if self.state.steps >= l.steps {
                         self.state
-                            .settle(id, Status::Failed("step budget exhausted".into()));
+                            .end_subtree(id, Status::Failed("step budget exhausted".into()));
                         continue;
                     }
                     self.state.steps += 1;
@@ -121,6 +124,9 @@ impl Team {
                 let _ = tx.send(result);
             }
             for agent in launch {
+                if self.state.agents[&agent.id].status.terminal() {
+                    continue;
+                }
                 let driver = self.runtime.driver.clone();
                 let token = CancellationToken::new();
                 let id = agent.id;
@@ -166,7 +172,7 @@ impl Team {
                     active.remove(&id);
                     if self.state.agents[&id].status.terminal() { continue; }
                     if let Err(e) = out.and_then(|action| self.state.commit(id, n, action, l)) {
-                        self.state.settle(id, Status::Failed(format!("{e:#}")));
+                        self.state.end_subtree(id, Status::Failed(format!("{e:#}")));
                     }
                 }
             }

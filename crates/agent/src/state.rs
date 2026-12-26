@@ -1,7 +1,7 @@
 use crate::{Assignment, TeamEvent, valid_role};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type Id = u64;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -237,6 +237,23 @@ impl Snapshot {
         }
     }
 
+    /// A failed supervisor can no longer receive results or wake waiters.
+    /// Terminate its branch in parent-first order without notifying dead owners.
+    pub(super) fn end_subtree(&mut self, id: Id, outcome: Status) {
+        let mut branch = BTreeSet::from([id]);
+        for a in self.agents.values() {
+            if a.parent.is_some_and(|p| branch.contains(&p)) {
+                branch.insert(a.id);
+            }
+        }
+        self.settle(id, outcome);
+        for child in branch.into_iter().skip(1) {
+            if !self.agents[&child].status.terminal() {
+                self.settle(child, Status::Cancelled);
+            }
+        }
+    }
+
     pub(crate) fn control(&mut self, c: Control, l: Limits) -> Result<()> {
         let id = match c {
             Control::User(id, _)
@@ -252,19 +269,7 @@ impl Snapshot {
             Control::User(_, s) => self.deliver(id, Message::User(s), l)?,
             Control::Pause(_) => self.get(id).paused = true,
             Control::Resume(_) => self.get(id).paused = false,
-            Control::Cancel(_) => {
-                let mut ids = vec![id];
-                for a in self.agents.values() {
-                    if a.parent.is_some_and(|p| ids.contains(&p)) {
-                        ids.push(a.id);
-                    }
-                }
-                for i in ids {
-                    if !self.agents[&i].status.terminal() {
-                        self.settle(i, Status::Cancelled);
-                    }
-                }
-            }
+            Control::Cancel(_) => self.end_subtree(id, Status::Cancelled),
         }
         Ok(())
     }
