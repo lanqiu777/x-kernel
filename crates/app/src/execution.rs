@@ -13,8 +13,17 @@ pub(crate) struct Lease {
 }
 impl Lease {
     pub async fn acquire(path: &Path) -> Result<Self> {
-        let lock=File::options().create(true).truncate(false).write(true).open(sidecar(path, ".lock"))
-            .with_context(||format!("cannot open checkpoint lock for {}. Check the parent directory and its permissions",path.display()))?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(sidecar(path, ".lock"))
+            .with_context(|| {
+                format!(
+                    "cannot open checkpoint lock for {}. Check the parent directory and its permissions",
+                    path.display()
+                )
+            })?;
         lock.try_lock().context("checkpoint is already in use")?;
         let has_db = fs::try_exists(sidecar(path, ".sqlite")).await?;
         Ok(Self {

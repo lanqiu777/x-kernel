@@ -1,0 +1,15 @@
+[package]
+name = "x-studio"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+x-app = { path = "../app" }
+x-agent.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+getrandom = "0.4"
