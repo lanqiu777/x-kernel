@@ -1,0 +1,62 @@
+name: publish wiki
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/wiki/**'
+      - 'scripts/wiki.py'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'lanqiu777/x-kernel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 scripts/wiki.py --check
+      - name: Export to initialized GitHub Wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          wiki="$RUNNER_TEMP/wiki"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          unset GH_TOKEN
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          if ! git clone "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "$wiki" 2>"$RUNNER_TEMP/clone.log"; then
+            if grep -qi 'repository .*not found\|repository not found' "$RUNNER_TEMP/clone.log"; then
+              hint='No accessible Wiki repository. Create Home with "# x-kernel" in the Wiki tab, check permissions, then rerun this workflow. The in-tree manual is available in docs/wiki.'
+              echo "::notice::$hint"
+              echo "$hint" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/clone.log" >&2
+            exit 1
+          fi
+          python3 scripts/wiki.py --export "$wiki"
+          git -C "$wiki" add -- '*.md'
+          if git -C "$wiki" diff --cached --quiet; then
+            echo "Wiki already current" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git -C "$wiki" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Sync documentation from ${GITHUB_SHA}"
+          git -C "$wiki" push origin HEAD
+          echo "Published Wiki from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
