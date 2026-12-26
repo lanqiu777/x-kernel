@@ -175,3 +175,28 @@ pub async fn control(State(s): App, Path(id): Path<String>, input: Input<Command
     }
     Ok(Json(json!({"id":id})))
 }
+
+// Keep the manual in sync with the checkout without requiring a JS rebuild.
+// Page names are compile-time constants, never paths supplied by a browser.
+pub async fn manual() -> Json<Value> {
+    macro_rules! chapters {
+        ($($name:literal),+ $(,)?) => {
+            Json(json!([$({
+                "name": $name,
+                "body": include_str!(concat!("../../../docs/wiki/", $name, ".md"))
+            }),+]))
+        };
+    }
+    chapters!(
+        "Home",
+        "Architecture",
+        "Kernel",
+        "Runtime",
+        "Model",
+        "Extensions",
+        "Sessions",
+        "Persistence",
+        "Studio",
+        "Maintenance",
+    )
+}

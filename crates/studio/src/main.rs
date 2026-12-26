@@ -70,6 +70,11 @@ fn routes(studio: Arc<Studio>, access: Access) -> Router {
                 )
             }),
         )
+        .route(
+            "/licenses.txt",
+            get(async || include_str!("../web/licenses.txt")),
+        )
+        .route("/api/manual", get(api::manual))
         .route("/api/sessions", get(api::list).post(api::create))
         .route("/api/sessions/{id}", get(api::detail).post(api::control))
         .route("/api/sessions/{id}/trace", get(api::trace))

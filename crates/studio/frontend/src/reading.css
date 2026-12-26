@@ -1,0 +1,251 @@
+dialog {
+  color: var(--ink);
+  background: var(--bg);
+  border: 0;
+  padding: 0;
+  max-width: 100vw;
+  max-height: 100dvh;
+  box-shadow: 0 10px 60px #1112;
+}
+dialog::backdrop {
+  background: #16182752;
+  backdrop-filter: blur(2px);
+}
+dialog:has(.sidebar) {
+  margin: 0 auto 0 0;
+  height: 100dvh;
+}
+dialog:has(.inspector) {
+  margin: 0 0 0 auto;
+}
+dialog:has(.manual) {
+  border-radius: 17px;
+}
+.inspector,
+.manual {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100vw);
+  height: 100dvh;
+}
+.inspector header,
+.manual header {
+  height: 62px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  gap: 6px;
+}
+.inspector header button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--accent);
+}
+.inspector header .icon {
+  margin-left: auto;
+}
+.stats {
+  padding: 20px 24px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.records {
+  overflow: auto;
+  padding: 0 24px 20px;
+}
+.record {
+  display: grid;
+  gap: 7px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  align-items: start;
+}
+.record button {
+  justify-self: start;
+  color: var(--accent);
+  padding: 5px 0;
+}
+.record span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.manual {
+  width: min(1120px, 94vw);
+  height: min(880px, 91dvh);
+}
+.manual header a {
+  margin-left: auto;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+  color: var(--muted);
+}
+.manual header a svg {
+  width: 14px;
+}
+.pages {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.pages nav {
+  width: 230px;
+  padding: 14px 10px;
+  flex: none;
+  background: var(--surface);
+  overflow: auto;
+}
+.pages nav button {
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+  font-size: 13px;
+  padding: 10px;
+  gap: 10px;
+}
+.pages article {
+  min-width: 0;
+  padding: 30px 40px 50px;
+  overflow: auto;
+  flex: 1;
+  overscroll-behavior: contain;
+  outline-offset: -2px;
+}
+.article {
+  font-size: 15px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.assistant .article p {
+  white-space: pre-line;
+}
+.article h1 {
+  font-size: 28px;
+  margin: 0 0 18px;
+}
+.article h2 {
+  font-size: 21px;
+  margin: 28px 0 12px;
+}
+.article h3 {
+  font-size: 17px;
+  margin: 20px 0 10px;
+}
+.article p,
+.article ul,
+.article ol,
+.article .code,
+.article .table {
+  margin: 0 0 14px;
+}
+.article ul,
+.article ol {
+  padding-left: 1.5em;
+}
+.article li + li {
+  margin-top: 5px;
+}
+.article blockquote {
+  margin: 12px 0;
+  border-left: 3px solid var(--border);
+  padding-left: 14px;
+  color: var(--muted);
+}
+.article a,
+.link {
+  color: var(--accent);
+  text-decoration: none;
+}
+.article a:hover,
+.link:hover {
+  text-decoration: underline;
+}
+.link {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+}
+.article code {
+  background: var(--tint);
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 0.9em;
+}
+.article .code {
+  position: relative;
+  background: var(--surface);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.article pre {
+  padding: 19px 46px 19px 16px;
+  margin: 0;
+  overflow: auto;
+  line-height: 1.65;
+}
+.article pre code {
+  padding: 0;
+  background: none;
+}
+.copy {
+  padding: 6px;
+  font-size: 12px;
+}
+.copy svg {
+  width: 15px;
+  height: 15px;
+}
+.code .copy {
+  position: absolute;
+  right: 7px;
+  top: 9px;
+  background: var(--surface);
+}
+.table {
+  overflow: auto;
+}
+.article table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+.article td,
+.article th {
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  min-width: 105px;
+}
+.article th {
+  background: var(--surface);
+}
+@media (max-width: 800px) {
+  .manual {
+    height: 100dvh;
+    width: 100vw;
+  }
+  dialog:has(.manual) {
+    border-radius: 0;
+  }
+  .pages {
+    flex-direction: column;
+  }
+  .pages nav {
+    display: flex;
+    width: auto;
+    padding: 8px;
+  }
+  .pages nav button {
+    flex: none;
+    width: auto;
+    padding: 7px;
+  }
+  .pages article {
+    padding: 18px;
+  }
+  .article h1 {
+    font-size: 22px;
+  }
+}

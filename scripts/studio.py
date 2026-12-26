@@ -19,7 +19,8 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-        request = Request(self.base + "api/sessions" + path, data, headers)
+        endpoint = "api/manual" if path == "@manual" else "api/sessions" + path
+        request = Request(self.base + endpoint, data, headers)
         try:
             response = self.http.open(request, timeout=5)
         except HTTPError as e:
@@ -28,7 +29,10 @@ class Client:
             assert response.code == status, (path, response.code, status)
             assert response.headers["Cache-Control"] == "no-store"
             raw = response.read().decode()
-            for secret in ("private-fixture-marker", "reasoning_content", self.token, ".sqlite"):
+            secrets = ("private-fixture-marker", self.token)
+            if path != "@manual":
+                secrets += ("reasoning_content", ".sqlite")
+            for secret in secrets:
                 assert secret not in raw, secret
             return json.loads(raw) if raw else None
 
@@ -58,6 +62,10 @@ def main():
         with studio(profile) as (_, url):
             api = Client(url)
             api.call(status=401, Authorization="")
+            api.call("@manual", status=401, Authorization="")
+            manual = api.call("@manual")
+            assert manual[0]["name"] == "Home"
+            assert len(manual) == 10 and all(page["body"].startswith("# ") for page in manual)
             api.call(body={"text": "blocked"}, status=403, Origin="https://example.org")
             api.call(status=403, Host="example.org")
             api.call(body={"text": " "}, status=400)
