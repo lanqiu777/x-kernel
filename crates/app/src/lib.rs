@@ -1,6 +1,8 @@
 //! Assembly boundary for the reusable kernel, tools, models and team scheduler.
 #![forbid(unsafe_code)]
+mod application;
 mod driver;
+mod execution;
 mod hooks;
 mod journal;
 mod library;
@@ -8,9 +10,11 @@ mod preflight;
 mod session;
 mod team;
 
+pub use application::Application;
 pub use driver::{ModelDriver, StreamEvent};
+pub use execution::Session;
 pub use hooks::{DriverHooks, Invocation, Operation};
-pub use journal::{Durable, Journal};
+pub use journal::{ChatMessage, Durable, Journal};
 pub use library::Library;
 pub use session::Policy;
 
@@ -35,7 +39,7 @@ pub struct RoleConfig {
     pub delegate: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub model: Profile,
@@ -80,17 +84,27 @@ impl Config {
         self.mount_with_journal(kernel, key, None).await
     }
     pub async fn mount_with_journal(
+        self,
+        kernel: &mut Kernel,
+        key: String,
+        journal: Option<Journal>,
+    ) -> Result<Option<x_kernel::Generation>> {
+        let worker_key = std::env::var("X_KERNEL_WORKER_KEY").unwrap_or_default();
+        self.assemble(kernel, key, worker_key, journal).await
+    }
+
+    async fn assemble(
         mut self,
         kernel: &mut Kernel,
         key: String,
+        worker_key: String,
         journal: Option<Journal>,
     ) -> Result<Option<x_kernel::Generation>> {
         self.plan()?;
         let profile_key = serde_json::to_string(&(&self.model, &self.worker))?;
         let mut models = Models::default();
         if let Some(worker) = self.worker {
-            let key = std::env::var("X_KERNEL_WORKER_KEY").unwrap_or_default();
-            models.insert("worker", Client::new(worker, key)?)?;
+            models.insert("worker", Client::new(worker, worker_key)?)?;
         }
         models.insert("root", Client::new(self.model, key)?)?;
         let mut library = Library::default();

@@ -59,6 +59,11 @@ impl Runtime {
 }
 
 impl Team {
+    /// Initial state before execution. Use Handle::subscribe for live updates.
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.state
+    }
+
     /// The scheduler is the single writer. Never await a driver while holding
     /// a concurrency slot needed by its children. Dropping run aborts all jobs.
     pub async fn run(self, store: &dyn Checkpoint) -> Result<Snapshot> {

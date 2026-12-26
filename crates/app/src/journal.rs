@@ -6,8 +6,38 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use x_agent::{Checkpoint, JsonFile, Snapshot};
+use x_agent::{Checkpoint, JsonFile, Message, Snapshot, Status};
 use x_model::Exchange;
+
+/// Visible root conversation. Does not expose peer messages, tool output
+/// records, private model state, provider diagnostics or system instructions.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub text: String,
+}
+
+impl ChatMessage {
+    fn user(text: &str) -> Self {
+        Self {
+            role: "user".into(),
+            text: text.into(),
+        }
+    }
+    fn assistant(text: &str) -> Self {
+        Self {
+            role: "assistant".into(),
+            text: text.into(),
+        }
+    }
+    fn from_user(message: &Message) -> Option<Self> {
+        if let Message::User(text) = message {
+            Some(Self::user(text))
+        } else {
+            None
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Journal(Arc<Mutex<Connection>>);
@@ -92,6 +122,45 @@ impl Journal {
             let state: String =
                 db.query_row("SELECT body FROM state WHERE id=1", [], |r| r.get(0))?;
             Ok(serde_json::from_str(&state)?)
+        })
+        .await
+    }
+
+    /// Read one consistent view of user submissions and committed root answers.
+    /// Only follow-up boundaries are archived. Never read raw exchanges, which
+    /// may include superseded answers, model reasoning or tool parameters.
+    pub async fn conversation(&self) -> Result<Vec<ChatMessage>> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            let raw: String =
+                tx.query_row("SELECT body FROM state WHERE id=1", [], |r| r.get(0))?;
+            let state: Snapshot = serde_json::from_str(&raw)?;
+            let root = state.agents.get(&1).context("missing root")?;
+            let mut messages = vec![ChatMessage::user(&root.task)];
+            let mut cursor = 0;
+            let mut stmt = tx.prepare(
+                "SELECT body FROM records WHERE agent=1 AND slot='public_reply' ORDER BY turn",
+            )?;
+            for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                let (end, text): (usize, String) = serde_json::from_str(&row?)?;
+                let span = root
+                    .history
+                    .get(cursor..end)
+                    .context("invalid conversation boundary")?;
+                messages.extend(span.iter().filter_map(ChatMessage::from_user));
+                messages.push(ChatMessage::assistant(&text));
+                cursor = end;
+            }
+            messages.extend(
+                root.history[cursor..]
+                    .iter()
+                    .chain(&root.inbox)
+                    .filter_map(ChatMessage::from_user),
+            );
+            if let Status::Done(answer) = &root.status {
+                messages.push(ChatMessage::assistant(answer));
+            }
+            Ok(messages)
         })
         .await
     }
@@ -234,11 +303,34 @@ pub struct Durable {
 #[async_trait]
 impl Checkpoint for Durable {
     async fn save(&self, state: &Snapshot) -> Result<()> {
+        self.persist(state, None).await
+    }
+}
+
+impl Durable {
+    /// Preserve the previous public response at the exact boundary where its
+    /// Done status is replaced by the next user message.
+    pub(crate) async fn save_follow_up(
+        &self,
+        state: &Snapshot,
+        reply: (usize, String),
+    ) -> Result<()> {
+        let turn = state.agents.get(&1).context("missing root")?.turns;
+        self.persist(state, Some((turn, serde_json::to_string(&reply)?)))
+            .await
+    }
+    async fn persist(&self, state: &Snapshot, archive: Option<(u64, String)>) -> Result<()> {
         let json = serde_json::to_string(state)?;
         let steps = state.steps;
         self.journal
             .with(move |db| {
                 let tx = db.transaction()?;
+                if let Some((turn, body)) = archive {
+                    tx.execute(
+                        "INSERT INTO records VALUES(1,?,'public_reply','',?)",
+                        params![turn, body],
+                    )?;
+                }
                 tx.execute("INSERT OR REPLACE INTO state VALUES(1,?)", [json])?;
                 tx.execute(
                     "INSERT INTO events(agent,turn,kind) VALUES(0,?,'checkpoint')",
