@@ -1,5 +1,7 @@
-use crate::{Journal, Library, Policy, Step, library, session::Accounting};
-use crate::{RoleConfig, team};
+use crate::{
+    DriverHooks, Invocation, Journal, Library, Operation, Policy, RoleConfig, journal::Step,
+    library, session::Accounting, team,
+};
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use serde_json::json;
@@ -7,8 +9,7 @@ use std::collections::BTreeMap;
 use std::{sync::Arc, time::Duration};
 use x_agent::{Action, Agent, Driver};
 use x_kernel::Event;
-use x_model::Exchange;
-use x_model::{Model, Options, Request, Tool, Turn};
+use x_model::{Exchange, Model, Options, Request, Tool, Turn};
 use x_tools::Registry;
 
 pub struct StreamEvent {
@@ -18,6 +19,7 @@ pub struct StreamEvent {
 }
 
 pub struct ModelDriver {
+    pub hooks: Arc<DriverHooks>,
     pub journal: Option<Journal>,
     pub profile_key: String,
     pub library: Library,
@@ -117,6 +119,15 @@ impl ModelDriver {
         for round in 0..self.max_calls {
             accounting.check(&self.policy)?;
             let key = self.policy.prepare(&self.profile_key, &mut req)?;
+            let invocation = |operation| Invocation {
+                agent: agent.id,
+                role: agent.role.clone(),
+                turn: agent.turns,
+                round,
+                operation,
+            };
+            let model_call = invocation(Operation::Model);
+            self.hooks.before.check(&model_call)?;
             let reply = db
                 .once(step, format!("model.{round}"), key, async {
                     model
@@ -130,7 +141,9 @@ impl ModelDriver {
                         .await
                 })
                 .await?;
-            accounting.record(reply.tokens());
+            let usage = reply.tokens();
+            self.hooks.usage.emit(&(model_call, usage));
+            accounting.record(usage);
             if reply.calls.is_empty() {
                 let action = Action::Finish(reply.text.clone());
                 db.remember(step, Exchange::new(req.prompt, req.turns, reply)?)
@@ -149,6 +162,9 @@ impl ModelDriver {
                 );
                 if let Some(action) = team::parse(self, &agent, call)? {
                     ensure!(reply.calls.len() == 1, "team actions must be issued alone");
+                    self.hooks
+                        .before
+                        .check(&invocation(Operation::Team(call.name.clone())))?;
                     req.turns
                         .push(Turn::new(reply, vec![json!({"submitted":true})])?);
                     db.remember(step, Exchange::tools(req.prompt, req.turns)?)
@@ -163,23 +179,30 @@ impl ModelDriver {
             accounting.check(&self.policy)?;
             let mut outputs = vec![];
             for (i, call) in reply.calls.iter().enumerate() {
+                let operation = if call.name == library::READ {
+                    Operation::Skill
+                } else {
+                    Operation::Tool(call.name.clone())
+                };
+                self.hooks.before.check(&invocation(operation))?;
                 let value = db
                     .once(
                         step,
                         format!("tool.{round}.{i}"),
                         serde_json::to_string(call)?,
                         async {
-                            if call.name == library::READ {
+                            let raw = if call.name == library::READ {
                                 self.read_skill(&agent, call).await
                             } else {
                                 self.tools
                                     .invoke(&call.name, call.args.clone(), Duration::from_secs(30))
                                     .await
-                            }
+                            }?;
+                            self.policy.bound(raw)
                         },
                     )
                     .await?;
-                outputs.push(self.policy.bound(value)?);
+                outputs.push(value);
             }
             req.turns.push(Turn::new(reply, outputs)?);
         }

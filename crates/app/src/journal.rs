@@ -14,7 +14,7 @@ pub struct Journal(Arc<Mutex<Connection>>);
 
 /// Stable call location, independent of scheduler order and provider ids.
 #[derive(Clone, Copy, Debug)]
-pub struct Step {
+pub(crate) struct Step {
     pub agent: u64,
     pub turn: u64,
 }
@@ -147,17 +147,30 @@ impl Journal {
     }
 
     async fn finish(&self, s: Step, slot: String, body: String) -> Result<()> {
-        self.with(move|db|{
-            let tx=db.transaction()?;
-            ensure!(tx.execute("UPDATE records SET body=? WHERE agent=? AND turn=? AND slot=? AND body IS NULL",
-                params![body,s.agent,s.turn,slot])?==1,"unexpected settlement");
-            tx.execute("INSERT INTO events(agent,turn,kind) VALUES(?,?,?)",params![s.agent,s.turn,format!("{slot}.finished")])?;
+        self.with(move |db| {
+            let tx = db.transaction()?;
+            let rows = tx.execute(
+                "UPDATE records SET body=? WHERE agent=? AND turn=? AND slot=? AND body IS NULL",
+                params![body, s.agent, s.turn, slot],
+            )?;
+            ensure!(rows == 1, "unexpected settlement");
+            tx.execute(
+                "INSERT INTO events(agent,turn,kind) VALUES(?,?,?)",
+                params![s.agent, s.turn, format!("{slot}.finished")],
+            )?;
             tx.commit()?;
             Ok(())
-        }).await
+        })
+        .await
     }
 
-    pub async fn once<T, F>(&self, s: Step, slot: String, identity: String, work: F) -> Result<T>
+    pub(crate) async fn once<T, F>(
+        &self,
+        s: Step,
+        slot: String,
+        identity: String,
+        work: F,
+    ) -> Result<T>
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
         F: std::future::Future<Output = Result<T>>,
@@ -171,34 +184,45 @@ impl Journal {
         Ok(result)
     }
 
-    pub async fn remember(&self, step: Step, exchange: Exchange) -> Result<()> {
+    pub(crate) async fn remember(&self, step: Step, exchange: Exchange) -> Result<()> {
         let body = serde_json::to_string(&exchange)?;
         // Local commit, no external operation. A retry must match this entry.
-        self.with(move|db|{
-            let rows=db.execute("INSERT INTO records VALUES(?,?,'exchange','',?)
-                ON CONFLICT(agent,turn,slot) DO UPDATE SET body=excluded.body WHERE body=excluded.body",
-                params![step.agent,step.turn,body])?;
-            ensure!(rows==1,"conflicting exchange at {step:?}");
+        self.with(move |db| {
+            let rows = db.execute(
+                "INSERT INTO records VALUES(?,?,'exchange','',?)
+                 ON CONFLICT(agent,turn,slot) DO UPDATE SET body=excluded.body
+                 WHERE body=excluded.body",
+                params![step.agent, step.turn, body],
+            )?;
+            ensure!(rows == 1, "conflicting exchange at {step:?}");
             Ok(())
-        }).await
+        })
+        .await
     }
 
     /// Select complete exchanges from newest to oldest. Never cut a tool
     /// request away from its corresponding result.
-    pub async fn history(&self, step: Step, limit: usize) -> Result<Vec<Exchange>> {
-        self.with(move|db|{
-            let mut stmt=db.prepare("SELECT body FROM records WHERE agent=? AND turn<? AND slot='exchange' ORDER BY turn DESC")?;
-            let mut out=vec![];
-            let mut budget=limit;
-            let rows=stmt.query_map(params![step.agent,step.turn],|r|r.get::<_,String>(0))?;
-            for row in rows{
-                let raw=row?;
-                if raw.len()>budget{break;}
-                budget-=raw.len();
+    pub(crate) async fn history(&self, step: Step, limit: usize) -> Result<Vec<Exchange>> {
+        self.with(move |db| {
+            let mut stmt = db.prepare(
+                "SELECT body FROM records WHERE agent=? AND turn<? AND slot='exchange'
+                 ORDER BY turn DESC",
+            )?;
+            let mut out = vec![];
+            let mut budget = limit;
+            let rows = stmt.query_map(params![step.agent, step.turn], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                let raw = row?;
+                if raw.len() > budget {
+                    break;
+                }
+                budget -= raw.len();
                 out.push(serde_json::from_str(&raw)?);
             }
-            out.reverse(); Ok(out)
-        }).await
+            out.reverse();
+            Ok(out)
+        })
+        .await
     }
 }
 

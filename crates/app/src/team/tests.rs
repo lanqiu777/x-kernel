@@ -47,6 +47,7 @@ fn driver() -> ModelDriver {
         ..Default::default()
     };
     ModelDriver {
+        hooks: Default::default(),
         journal: None,
         profile_key: String::new(),
         library: Default::default(),
@@ -128,5 +129,28 @@ fn permissions_apply_at_advertisement_and_dispatch() -> Result<()> {
     ));
     agent.depth = 2;
     assert!(parse(&driver, &agent, &spawn("reader")).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn guard_can_deny_spawn_without_exposing_the_transcript() -> Result<()> {
+    let driver = driver();
+    let scope = x_kernel::Scope::default();
+    driver.hooks.before.on(&scope, |invocation| {
+        anyhow::ensure!(
+            invocation.operation != crate::Operation::Team("spawn".into()),
+            "blocked"
+        );
+        Ok(())
+    })?;
+    let rt = Runtime {
+        driver: Arc::new(driver),
+        limits: Limits::default(),
+    };
+    let (team, _) = rt.team(Snapshot::new("private task"))?;
+    let state = team.run(&Memory).await?;
+    assert_eq!(state.agents.len(), 1);
+    assert_eq!(state.agents[&1].status, Status::Failed("blocked".into()));
+    scope.close().await?;
     Ok(())
 }

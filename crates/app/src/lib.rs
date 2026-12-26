@@ -1,17 +1,21 @@
 //! Assembly boundary for the reusable kernel, tools, models and team scheduler.
 #![forbid(unsafe_code)]
 mod driver;
+mod hooks;
 mod journal;
 mod library;
 mod preflight;
 mod session;
-pub use journal::{Durable, Journal, Step};
+mod team;
+
+pub use driver::{ModelDriver, StreamEvent};
+pub use hooks::{DriverHooks, Invocation, Operation};
+pub use journal::{Durable, Journal};
 pub use library::Library;
 pub use session::Policy;
-mod team;
-use anyhow::{Result, ensure};
+
+use anyhow::Result;
 use async_trait::async_trait;
-pub use driver::{ModelDriver, StreamEvent};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::{path::PathBuf, sync::Arc};
@@ -106,10 +110,6 @@ impl Config {
             }
             library.available = catalog.order(&self.available_skills)?;
             for role in self.roles.values_mut() {
-                ensure!(
-                    role.skills.iter().all(|n| library.available.contains(n)),
-                    "role requests unavailable skill"
-                );
                 role.skills = catalog.order(&role.skills)?;
             }
             library.catalog = catalog;
@@ -160,13 +160,16 @@ impl Plugin for Loop {
             .requires::<Models>()
             .requires::<Registry>()
             .provides::<Runtime>()
+            .provides::<DriverHooks>()
             .provides::<Arc<Event<StreamEvent>>>()
     }
     async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
         let stream = Arc::new(Event::default());
         ctx.provide(stream.clone())?;
         let models = ctx.require::<Models>()?;
+        ctx.provide(DriverHooks::default())?;
         let driver = ModelDriver {
+            hooks: ctx.scope().service::<DriverHooks>()?,
             journal: self.journal.clone(),
             library: self.library.clone(),
             profile_key: self.profile_key.clone(),
