@@ -50,7 +50,11 @@ def verify_target(path):
     if not path.exists():
         return
     old = path.read_text(encoding="utf-8")
-    if path.name == "Home.md" and old.strip() in {"# x-kernel", "x-kernel"}:
+    # GitHub pre-fills the first page. Never match the welcome line alone
+    # as a prefix, since real text below it must survive publication.
+    if path.name == "Home.md" and old.strip() in {
+        "# x-kernel", "x-kernel", "Welcome to the x-kernel wiki!\n# x-kernel",
+    }:
         return
     header, _, body = old.partition("\n")
     if header + "\n" != marker(body):
