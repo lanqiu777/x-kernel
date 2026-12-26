@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>x-kernel · 会话台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="brand" viewBox="0 0 32 32">
+      <path fill="#6854e3" d="M1 5h10l8 11-8 11H1l8-11z"/>
+      <path fill="#392995" d="M18 10l4-5h9l-8 11 8 11h-9L18 22l4-6z"/>
+    </symbol>
+    <symbol id="agent" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.6"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M3 6a3 3 0 013-3h12a3 3 0 013 3v10a3 3 0 01-3 3H9l-6 3z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></symbol>
+  </svg>
+  <aside id="sidebar" aria-label="会话导航">
+    <header class="brand">
+      <svg aria-hidden="true"><use href="#brand"/></svg>x-kernel
+      <button id="dismiss" class="mobile" aria-label="关闭导航"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><use href="#close"/></svg></button>
+    </header>
+    <button id="create" type="button">
+      <svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>新建会话
+    </button>
+    <label class="search">
+      <svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      <input type="search" id="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+    </label>
+    <h2>最近会话</h2>
+    <nav id="sessions" aria-label="最近会话"></nav>
+    <div class="connection"><span class="dot" id="light"></span><span id="connection">正在连接本地服务</span></div>
+  </aside>
+  <main id="main" class="blank">
+    <header class="bar">
+      <button id="menu" class="mobile" aria-label="打开导航" aria-controls="sidebar"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/></svg></button>
+      <h1 id="title">新会话</h1>
+      <span id="status" hidden></span>
+      <div class="row" id="inspect" hidden>
+        <button id="agents" aria-haspopup="dialog"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><use href="#agent"/></svg><span id="agentCount">Agent</span></button>
+        <button id="trace" aria-haspopup="dialog"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><use href="#pulse"/></svg>事件</button>
+      </div>
+    </header>
+    <div id="warning" role="alert" hidden></div>
+    <div id="feed" tabindex="0" aria-label="会话内容" hidden>
+      <div class="wrap">
+        <div id="messages" role="log" aria-label="消息"></div>
+        <div id="progress" role="status"></div>
+        <div id="failure" role="alert" hidden></div>
+      </div>
+    </div>
+    <section id="desk" class="wrap" aria-label="输入区">
+      <div id="welcome">
+        <svg class="intro" viewBox="0 0 200 85" aria-hidden="true">
+          <g fill="none" stroke="#d3ccf6">
+            <path d="M8 42h27l14-15h26m-48 34h21l13-13h18m112-6h-26l-14 15h-26m48-34h-21l-13 13h-18"/>
+            <rect x="72" y="14" width="56" height="56" rx="17" transform="rotate(15 100 42)" fill="#f4f1ff"/>
+            <rect x="72" y="14" width="56" height="56" rx="17" fill="white"/>
+          </g>
+          <g fill="#ad9ff6"><circle cx="8" cy="42" r="3"/><circle cx="27" cy="61" r="3"/><circle cx="192" cy="42" r="3"/><circle cx="174" cy="23" r="3"/></g>
+          <use href="#brand" x="82" y="24" width="36" height="36"/>
+        </svg>
+        <h2>今天想完成什么？</h2>
+        <p>描述任务，或从下面的示例开始。</p>
+      </div>
+      <div id="sessionActions" class="row" hidden>
+        <label id="recipient">发送给<select id="target" aria-label="选择目标 Agent"></select></label>
+        <button id="pause"></button>
+        <button id="cancel">取消任务</button>
+        <button id="restore">恢复会话</button>
+        <button id="again">新建会话</button>
+      </div>
+      <form id="composer">
+        <textarea id="text" rows="2" placeholder="输入任务或问题…" aria-label="消息" maxlength="16000" required></textarea>
+        <div class="row">
+          <svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+          <span id="model">加载模型中</span>
+          <span class="hint">Shift + Enter 换行</span>
+          <button type="submit" id="send" title="发送 (Enter)" aria-label="发送消息" disabled>
+            <svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+          </button>
+        </div>
+      </form>
+      <div id="examples">
+        <button data-task="请为一个 Rust 项目编写发布检查清单，按构建、测试和回滚三个阶段组织。"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l2 2 4-5M3 16l2 2 4-5M13 6h8m-8 10h8"/></svg>整理发布清单</button>
+        <button data-task="请用一个小例子解释 Agent 团队的调度、消息传递和取消机制。"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><use href="#agent"/></svg>理解团队调度</button>
+        <button data-task="请设计一个支持并发和断点恢复的会话接口，说明关键类型与调用顺序。"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6l-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></svg>设计会话接口</button>
+      </div>
+    </section>
+  </main>
+  <dialog id="drawer" aria-labelledby="panelTitle">
+    <header class="bar">
+      <h2 id="panelTitle"></h2>
+      <button id="exit" aria-label="关闭面板" autofocus><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><use href="#close"/></svg></button>
+    </header>
+    <section id="panel"></section>
+  </dialog>
+</body>
+</html>
