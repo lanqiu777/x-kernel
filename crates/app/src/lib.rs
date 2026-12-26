@@ -3,6 +3,7 @@
 mod driver;
 mod journal;
 mod library;
+mod preflight;
 mod session;
 pub use journal::{Durable, Journal, Step};
 pub use library::Library;
@@ -16,12 +17,13 @@ use std::collections::BTreeMap;
 use std::{path::PathBuf, sync::Arc};
 use x_agent::{Limits, Runtime};
 use x_kernel::{Context, Event, Kernel, Manifest, Plugin};
-use x_model::{Client, Models, Options, Profile, Request};
+use x_model::{Client, Models, Options, Profile};
 use x_tools::{Registry, ServerConfig, Skills, Tools};
 
 #[derive(Clone, Default, Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct RoleConfig {
+    pub options: Option<Options>,
     pub instructions: String,
     pub allow: Vec<String>,
     pub skills: Vec<String>,
@@ -42,6 +44,7 @@ pub struct Config {
     pub allow: Vec<String>,
     #[serde(default)]
     pub servers: Vec<ServerConfig>,
+    pub workspace: Option<x_tools::Workspace>,
     #[serde(default)]
     pub instructions: String,
     #[serde(default)]
@@ -78,36 +81,10 @@ impl Config {
         key: String,
         journal: Option<Journal>,
     ) -> Result<Option<x_kernel::Generation>> {
-        self.policy.validate()?;
+        self.plan()?;
         let profile_key = serde_json::to_string(&(&self.model, &self.worker))?;
-        ensure!(
-            (1..=64).contains(&self.max_calls),
-            "max_calls outside 1..64"
-        );
-        ensure!(
-            self.roles.keys().all(|name| x_agent::valid_role(name)),
-            "invalid or reserved worker role"
-        );
         let mut models = Models::default();
-        let preflight = |profile: &Profile| -> Result<()> {
-            profile.compile(&Request {
-                options: self.options.clone(),
-                ..Default::default()
-            })?;
-            ensure!(
-                profile.tools
-                    || (!self.team
-                        && !self.delegate
-                        && self.allow.is_empty()
-                        && self.available_skills.is_empty()),
-                "tool use is disabled on {}",
-                profile.model
-            );
-            Ok(())
-        };
-        preflight(&self.model)?;
         if let Some(worker) = self.worker {
-            preflight(&worker)?;
             let key = std::env::var("X_KERNEL_WORKER_KEY").unwrap_or_default();
             models.insert("worker", Client::new(worker, key)?)?;
         }
@@ -156,6 +133,9 @@ impl Config {
                 .into_iter()
                 .map(|s| Box::new(s) as Box<dyn Plugin>),
         );
+        if let Some(workspace) = self.workspace {
+            plugins.push(Box::new(workspace));
+        }
         plugins.push(Box::new(plugin));
         kernel.replace(plugins).await
     }

@@ -27,7 +27,7 @@ impl Default for Limits {
     }
 }
 impl Limits {
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             self.parallel > 0
                 && self.agents > 0

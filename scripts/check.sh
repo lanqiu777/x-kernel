@@ -6,8 +6,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
 cargo run --locked --example shared
+cargo run --locked --example live
 cargo run --locked -p x-review < fixtures/report.json
 python3 scripts/transport.py
 python3 scripts/smoke.py
 python3 scripts/recovery.py
 python3 sdk/python/check.py
+python3 scripts/team.py

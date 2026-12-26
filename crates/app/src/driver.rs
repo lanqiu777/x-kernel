@@ -67,7 +67,7 @@ impl ModelDriver {
             prompt: json!({"id":agent.id,"parent":agent.parent,"role":agent.role,
                 "task":agent.task,"history":if agent.memory.is_null(){&agent.history[..]}else{&[][..]},"inbox":agent.inbox})
             .to_string(),
-            options: self.options.clone(),
+            options: role.and_then(|r| r.options.clone()).unwrap_or_else(||self.options.clone()),
             tools,
             ..Default::default()
         })

@@ -18,6 +18,11 @@ fn display(snapshot: &Snapshot) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "check" {
+        let config: Config = serde_json::from_slice(&fs::read(&args[2]).await?)?;
+        println!("{}", serde_json::to_string_pretty(&config.plan()?)?);
+        return Ok(());
+    }
     if args.len() == 3 && args[1] == "trace" {
         for row in Journal::reader(Path::new(&args[2]))?.trace().await? {
             println!("{row}");
@@ -27,7 +32,7 @@ async fn main() -> Result<()> {
     let new = args.len() == 5 && args[1] == "run";
     ensure!(
         new || (args.len() == 4 && args[1] == "resume"),
-        "usage: x-app run PROFILE CHECKPOINT TASK | x-app resume PROFILE CHECKPOINT | x-app trace CHECKPOINT"
+        "usage: x-app run PROFILE CHECKPOINT TASK | x-app resume PROFILE CHECKPOINT | x-app trace CHECKPOINT | x-app check PROFILE"
     );
     let snapshot = JsonFile(PathBuf::from(&args[3]));
     let lock = std::fs::OpenOptions::new()
