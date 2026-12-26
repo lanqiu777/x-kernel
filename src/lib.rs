@@ -3,12 +3,14 @@
 
 mod catalog;
 mod event;
+mod live;
 mod scope;
 pub use anyhow::Result;
 use anyhow::{Context as _, anyhow, bail, ensure};
 pub use async_trait::async_trait;
 pub use catalog::Catalog;
 pub use event::{Event, Hook};
+pub use live::{CommittedCleanupError, LiveHost, PluginStatus};
 pub use scope::Scope;
 use std::{
     any::{Any, TypeId, type_name},
@@ -36,6 +38,7 @@ impl Key {
 pub struct Manifest {
     pub name: String,
     requires: Vec<Key>,
+    optional: Vec<Key>,
     provides: Vec<Key>,
 }
 impl Manifest {
@@ -43,12 +46,26 @@ impl Manifest {
         Self {
             name: name.into(),
             requires: vec![],
+            optional: vec![],
             provides: vec![],
         }
     }
     pub fn requires<T: Send + Sync + 'static>(mut self) -> Self {
         self.requires.push(Key::of::<T>());
         self
+    }
+    /// When present, optional services participate in dependency ordering.
+    pub fn optional<T: Send + Sync + 'static>(mut self) -> Self {
+        self.optional.push(Key::of::<T>());
+        self
+    }
+
+    fn inputs(&self, registry: &Registry) -> Registry {
+        self.requires
+            .iter()
+            .chain(&self.optional)
+            .filter_map(|k| registry.get(&k.id).map(|v| (k.id, v.clone())))
+            .collect()
     }
     pub fn provides<T: Send + Sync + 'static>(mut self) -> Self {
         self.provides.push(Key::of::<T>());
@@ -93,8 +110,23 @@ impl Context<'_> {
             "duplicate export {}",
             key.name
         );
-        self.services.insert(key.id, Arc::new(value));
+        let value = Arc::new(value);
+        self.scope.bind(value.clone())?;
+        self.services.insert(key.id, value);
         Ok(())
+    }
+    /// Read a declared optional service. An unknown declaration is an error.
+    pub fn optional<T: Send + Sync + 'static>(&self) -> Result<Option<Arc<T>>> {
+        let key = Key::of::<T>();
+        ensure!(
+            self.manifest.optional.contains(&key),
+            "undeclared optional dependency {}",
+            key.name
+        );
+        self.services
+            .contains_key(&key.id)
+            .then(|| get(self.services))
+            .transpose()
     }
     pub fn require<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         let key = Key::of::<T>();
@@ -119,7 +151,7 @@ impl Generation {
         get(&self.services)
     }
     pub fn fork(&self) -> Result<Scope> {
-        self.scope.fork()
+        self.scope.fork_with(self.services.clone())
     }
     pub fn order(&self) -> &[String] {
         &self.order
@@ -158,7 +190,7 @@ impl Kernel {
     /// and should shut it down only once existing users have finished.
     pub async fn replace(&mut self, plugins: Vec<Box<dyn Plugin>>) -> Result<Option<Generation>> {
         let specs: Vec<_> = plugins.iter().map(|p| p.manifest()).collect();
-        let plan = resolve(&specs)?;
+        let plan = resolve(&specs, false)?;
         let mut next = Generation {
             services: Registry::new(),
             scope: Scope::default(),
@@ -166,22 +198,8 @@ impl Kernel {
         };
         for i in plan {
             let m = &specs[i];
-            let mut ctx = Context {
-                manifest: m,
-                services: &mut next.services,
-                scope: next.scope.fork()?,
-            };
-            let result = plugins[i].install(&mut ctx).await.and_then(|_| {
-                ensure!(!ctx.scope.is_closed(), "plugin closed its own scope");
-                for key in &m.provides {
-                    ensure!(
-                        ctx.services.contains_key(&key.id),
-                        "missing export {}",
-                        key.name
-                    );
-                }
-                Ok(())
-            });
+            let scope = next.scope.fork_with(m.inputs(&next.services))?;
+            let result = install_checked(plugins[i].as_ref(), m, &mut next.services, scope).await;
             if let Err(e) = result {
                 let error = Err(e).with_context(|| format!("install {}", m.name));
                 if let Err(cleanup) = next.shutdown().await {
@@ -202,8 +220,31 @@ impl Kernel {
     }
 }
 
+async fn install_checked(
+    plugin: &dyn Plugin,
+    manifest: &Manifest,
+    services: &mut Registry,
+    scope: Scope,
+) -> Result<()> {
+    let mut ctx = Context {
+        manifest,
+        services,
+        scope,
+    };
+    plugin.install(&mut ctx).await?;
+    ensure!(!ctx.scope.is_closed(), "plugin closed its own scope");
+    for key in &manifest.provides {
+        ensure!(
+            ctx.services.contains_key(&key.id),
+            "missing export {}",
+            key.name
+        );
+    }
+    Ok(())
+}
+
 /// Stable topological sort with complete preflight before side effects.
-fn resolve(specs: &[Manifest]) -> Result<Vec<usize>> {
+fn resolve(specs: &[Manifest], allow_missing: bool) -> Result<Vec<usize>> {
     let mut names = HashSet::new();
     let mut providers = HashMap::new();
     for m in specs {
@@ -223,7 +264,7 @@ fn resolve(specs: &[Manifest]) -> Result<Vec<usize>> {
     for m in specs {
         for key in &m.requires {
             ensure!(
-                providers.contains_key(key),
+                allow_missing || providers.contains_key(key),
                 "{} requires missing service {}",
                 m.name,
                 key.name
@@ -234,10 +275,13 @@ fn resolve(specs: &[Manifest]) -> Result<Vec<usize>> {
     let mut pending: Vec<usize> = (0..specs.len()).collect();
     let mut order = vec![];
     while !pending.is_empty() {
-        let Some(pos) = pending
-            .iter()
-            .position(|&i| specs[i].requires.iter().all(|k| ready.contains(k)))
-        else {
+        let Some(pos) = pending.iter().position(|&i| {
+            specs[i]
+                .requires
+                .iter()
+                .chain(&specs[i].optional)
+                .all(|k| !providers.contains_key(k) || ready.contains(k))
+        }) else {
             bail!(
                 "dependency cycle blocks {:?}",
                 pending.iter().map(|&i| &specs[i].name).collect::<Vec<_>>()

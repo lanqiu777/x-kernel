@@ -1,9 +1,11 @@
 //! Ownership of background work and reversible effects.
+use crate::{Event, Registry};
 use anyhow::{Result, anyhow, ensure};
 use std::{
+    any::{TypeId, type_name},
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinHandle};
@@ -14,12 +16,16 @@ type Outcome = std::result::Result<(), String>;
 
 #[derive(Default)]
 struct Resources {
+    local: Registry,
+    inherited: Registry,
+    events: Registry,
     children: Vec<Scope>,
     tasks: Vec<JoinHandle<()>>,
     cleanup: Vec<Cleanup>,
 }
 
 struct Inner {
+    parent: Weak<Inner>,
     token: CancellationToken,
     resources: Mutex<Option<Resources>>,
     done: watch::Sender<Option<Outcome>>,
@@ -50,16 +56,28 @@ impl Default for Scope {
 
 impl Scope {
     pub fn new(grace: Duration) -> Self {
-        Self::create(CancellationToken::new(), grace)
+        Self::create(None, grace, Registry::new())
     }
 
-    fn create(token: CancellationToken, grace: Duration) -> Self {
+    fn create(parent: Option<&Self>, grace: Duration, inherited: Registry) -> Self {
         Self(Arc::new(Inner {
-            token,
+            token: parent.map(|s| s.0.token.child_token()).unwrap_or_default(),
+            parent: parent.map(|s| Arc::downgrade(&s.0)).unwrap_or_default(),
             grace,
-            resources: Mutex::new(Some(Resources::default())),
+            resources: Mutex::new(Some(Resources {
+                inherited,
+                ..Resources::default()
+            })),
             done: watch::channel(None).0,
         }))
+    }
+
+    pub(crate) fn with_services(services: Registry) -> Self {
+        Self::create(None, Duration::from_secs(5), services)
+    }
+
+    pub(crate) fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -75,12 +93,83 @@ impl Scope {
     }
 
     pub fn fork(&self) -> Result<Self> {
+        self.fork_with(Registry::new())
+    }
+
+    pub(crate) fn fork_with(&self, inherited: Registry) -> Result<Self> {
         self.register(|r| {
-            let child = Self::create(self.0.token.child_token(), self.0.grace);
+            let child = Self::create(Some(self), self.0.grace, inherited);
             r.children.retain(|c| c.0.done.borrow().is_none());
             r.children.push(child.clone());
             child
         })
+    }
+
+    /// Bind a local service. A child may shadow an inherited value, but a
+    /// duplicate local binding fails. Closing the scope releases its bindings.
+    pub fn provide<T: Send + Sync + 'static>(&self, value: T) -> Result<()> {
+        self.bind(Arc::new(value))
+    }
+
+    pub(crate) fn bind<T: Send + Sync + 'static>(&self, value: Arc<T>) -> Result<()> {
+        // Borrow the handle so rejected values drop outside the resources lock.
+        self.register(|r| {
+            let id = TypeId::of::<T>();
+            ensure!(
+                !r.local.contains_key(&id),
+                "duplicate local service {}",
+                type_name::<T>()
+            );
+            r.local.insert(id, value.clone());
+            Ok(())
+        })?
+    }
+
+    fn ancestors(&self) -> impl Iterator<Item = Self> {
+        std::iter::successors(Some(self.clone()), |s| s.0.parent.upgrade().map(Self))
+    }
+
+    /// Resolve nearest binding first. Ancestor registrations are live, while
+    /// a generation fork pins the generation it was created from.
+    pub fn service<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
+        let id = TypeId::of::<T>();
+        for scope in self.ancestors() {
+            if let Some(service) =
+                scope.register(|r| r.local.get(&id).or_else(|| r.inherited.get(&id)).cloned())?
+            {
+                return service
+                    .downcast()
+                    .map_err(|_| anyhow!("invalid service {}", type_name::<T>()));
+            }
+        }
+        Err(anyhow!("unavailable service {}", type_name::<T>()))
+    }
+
+    /// Observe notifications originating here or in descendants.
+    pub fn on<T: 'static>(&self, listener: impl Fn(&T) + Send + Sync + 'static) -> Result<()> {
+        let event = self.register(|r| {
+            r.events
+                .entry(TypeId::of::<T>())
+                .or_insert_with(|| Arc::new(Event::<T>::default()))
+                .clone()
+        })?;
+        event
+            .downcast::<Event<T>>()
+            .map_err(|_| anyhow!("invalid event type"))?
+            .on(self, listener)
+    }
+
+    /// Dispatch locally, then upwards. No callback runs with a scope lock held.
+    pub fn emit<T: 'static>(&self, value: &T) -> Result<()> {
+        for scope in self.ancestors() {
+            if let Some(event) = scope.register(|r| r.events.get(&TypeId::of::<T>()).cloned())? {
+                event
+                    .downcast::<Event<T>>()
+                    .map_err(|_| anyhow!("invalid event type"))?
+                    .emit(value);
+            }
+        }
+        Ok(())
     }
 
     /// Cooperative cancellation first. On timeout abort tasks that still yield.
