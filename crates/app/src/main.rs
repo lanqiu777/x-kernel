@@ -1,60 +1,72 @@
 #![forbid(unsafe_code)]
 mod console;
-use anyhow::{Context, Result, ensure};
-use std::path::{Path, PathBuf};
+use anyhow::{Context, Result, bail, ensure};
+use std::path::Path;
 use tokio::fs;
 use x_agent::{Checkpoint, JsonFile, Runtime, Snapshot, Status};
 use x_app::{Config, Durable, Journal};
 use x_kernel::Kernel;
 
+const USAGE: &str = "Usage:
+  x-app run PROFILE CHECKPOINT TASK
+  x-app resume PROFILE CHECKPOINT
+  x-app run PROFILE CHECKPOINT [TASK] --resume
+  x-app trace CHECKPOINT
+  x-app check PROFILE";
+
+enum Start<'a> {
+    New(&'a str),
+    Resume(Option<&'a str>),
+}
+
 fn display(snapshot: &Snapshot) -> Result<()> {
     match &snapshot.agents.get(&1).context("missing root")?.status {
         Status::Done(text) => println!("{text}"),
-        status => anyhow::bail!("root: {status:?}"),
+        status @ (Status::Failed(_) | Status::Cancelled) => bail!(
+            "root: {status:?}\nThis session has ended. Resume cannot retry it. To start over, use run with a new checkpoint path."
+        ),
+        status => bail!("root: {status:?}"),
     }
     Ok(())
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().collect();
-    if args.len() == 3 && args[1] == "check" {
-        let config: Config = serde_json::from_slice(&fs::read(&args[2]).await?)?;
-        println!("{}", serde_json::to_string_pretty(&config.plan()?)?);
-        return Ok(());
-    }
-    if args.len() == 3 && args[1] == "trace" {
-        for row in Journal::reader(Path::new(&args[2]))?.trace().await? {
-            println!("{row}");
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let argv: Vec<_> = args.iter().map(String::as_str).collect();
+    match argv.as_slice() {
+        ["-h" | "--help" | "help"] => println!("{USAGE}"),
+        ["check", profile] => {
+            let config: Config = serde_json::from_slice(&fs::read(profile).await?)?;
+            println!("{}", serde_json::to_string_pretty(&config.plan()?)?);
         }
-        return Ok(());
+        ["trace", checkpoint] => {
+            for row in Journal::reader(Path::new(checkpoint))?.trace().await? {
+                println!("{row}");
+            }
+        }
+        ["resume", profile, checkpoint] | ["run", profile, checkpoint, "--resume"] => {
+            run(profile, checkpoint, Start::Resume(None)).await?;
+        }
+        ["run", profile, checkpoint, task, "--resume"] => {
+            run(profile, checkpoint, Start::Resume(Some(task))).await?;
+        }
+        ["run", profile, checkpoint, task] => run(profile, checkpoint, Start::New(task)).await?,
+        _ => bail!("{USAGE}"),
     }
-    let new = args.len() == 5 && args[1] == "run";
-    ensure!(
-        new || (args.len() == 4 && args[1] == "resume"),
-        "usage: x-app run PROFILE CHECKPOINT TASK | x-app resume PROFILE CHECKPOINT | x-app trace CHECKPOINT | x-app check PROFILE"
-    );
-    let snapshot = JsonFile(PathBuf::from(&args[3]));
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(format!("{}.lock", args[3]))?;
-    lock.try_lock().context("checkpoint is already in use")?;
-    let exists = fs::try_exists(format!("{}.sqlite", args[3])).await?;
-    let state = if new {
-        ensure!(
-            !exists && !fs::try_exists(&snapshot.0).await?,
-            "checkpoint exists, use resume or a new path"
-        );
-        Snapshot::new(&args[4])
-    } else if exists {
-        let state = Journal::reader(&snapshot.0)?.load().await?;
-        // Repair a missing or stale export even for a completed session.
-        snapshot.save(&state).await?;
-        state
+    Ok(())
+}
+
+async fn restore(snapshot: &JsonFile, exists: bool, task: Option<&str>) -> Result<Snapshot> {
+    let state = if exists {
+        Journal::reader(&snapshot.0)?.load().await?
     } else {
-        let raw = fs::read(&snapshot.0).await?;
+        let raw = fs::read(&snapshot.0).await.with_context(|| {
+            format!(
+                "cannot resume checkpoint {}. Check the path or start a new session with run",
+                snapshot.0.display()
+            )
+        })?;
         let legacy: serde_json::Value = serde_json::from_slice(&raw)?;
         ensure!(
             legacy.get("in_flight").is_none(),
@@ -62,10 +74,45 @@ async fn main() -> Result<()> {
         );
         serde_json::from_value(legacy)?
     };
+    if let Some(task) = task {
+        ensure!(
+            state.agents.get(&1).context("missing root")?.task == task,
+            "task differs from the saved task. Use a new checkpoint path for a different task."
+        );
+    }
+    if exists {
+        // Repair the export only after checking the caller selected the right session.
+        snapshot.save(&state).await?;
+    }
+    Ok(state)
+}
+
+async fn run(profile: &str, checkpoint: &str, start: Start<'_>) -> Result<()> {
+    let snapshot = JsonFile(checkpoint.into());
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(format!("{checkpoint}.lock"))
+        .with_context(|| format!("cannot open checkpoint lock for {checkpoint}. Check the parent directory and its permissions"))?;
+    lock.try_lock().context("checkpoint is already in use")?;
+    let exists = fs::try_exists(format!("{checkpoint}.sqlite")).await?;
+    let state = match start {
+        Start::New(task) => {
+            ensure!(
+                !exists && !fs::try_exists(&snapshot.0).await?,
+                "checkpoint exists at {checkpoint}{}\nTo continue the saved task, append --resume to the same command. For a new run, choose a different checkpoint path.",
+                if exists { ".sqlite" } else { "" }
+            );
+            Snapshot::new(task)
+        }
+        Start::Resume(task) => restore(&snapshot, exists, task).await?,
+    };
     if state.complete() {
         return display(&state);
     }
-    let config: Config = serde_json::from_slice(&fs::read(&args[2]).await?)?;
+    let config: Config = serde_json::from_slice(&fs::read(profile).await?)?;
+    config.plan()?;
     let journal = Journal::open(&snapshot.0, !exists)?;
     let store = Durable {
         journal: journal.clone(),

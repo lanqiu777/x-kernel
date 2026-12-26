@@ -48,10 +48,24 @@ flowchart TD
 ```sh
 umask 077
 mkdir -p .runs
-cargo run --locked -p x-app -- check profiles/team.json
+cargo run --locked -p x-app -- check profiles/chat.json
 cargo run --locked -p x-app -- run profiles/chat.json .runs/demo.json "Summarize our release checklist"
 cargo run --locked -p x-app -- resume profiles/chat.json .runs/demo.json
 cargo run --locked -p x-app -- trace .runs/demo.json
+```
+
+### 重复运行时如何选择
+
+- **查看或继续原任务**。使用上面的 `resume` 子命令。也可以在原来的 `run` 命令末尾加 `--resume`，此时任务文本必须与保存的原任务完全一致。省略任务文本的 `run PROFILE CHECKPOINT --resume` 也可以恢复。找不到会话时不会自动新建。
+- **重新执行任务**。用新的检查点路径。原路径下的 JSON 或 SQLite 文件只要有一个存在，`run` 就会拒绝覆盖。仅有 `.lock` 文件不会阻止新建。
+- **原会话已结束**。恢复会显示保存的结果或错误。首次连接模型失败也可能留下已失败的会话。确认示例配置中的 `127.0.0.1:8080` 模型服务可用后，再另选路径启动。`check` 只检查配置，不探测服务。
+
+下面的命令在 macOS 和 Linux 上创建独立的运行目录，保留原有会话。
+
+```sh
+mkdir -p .runs
+run_dir=$(mktemp -d .runs/demo.XXXXXXXX) &&
+  cargo run --locked -p x-app -- run profiles/chat.json "$run_dir/state.json" "Summarize our release checklist"
 ```
 
 [团队配置](profiles/team.json) 提供主角色、受限读者和空权限工作角色。用 `check` 查看每个角色的模型能力与调用选项。用 `run` 启动时从标准输入发送普通文本可以引导主 Agent，也可输入 `/agents`、`/inspect 2`、`/send 2 补充材料`、`/pause 2`、`/resume 2` 或 `/cancel 2`。

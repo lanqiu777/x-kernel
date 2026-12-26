@@ -73,10 +73,29 @@ def main():
             assert (result.returncode == 0) == ok, result
             return result.stdout if ok else result.stderr
 
+        assert "--resume" in command("--help")
+        missing = root / "missing"
+        assert "cannot resume checkpoint" in command("run", path, missing, "--resume", ok=False)
+        assert not missing.exists() and not (root / "missing.sqlite").exists()
+        invalid = root / "invalid"
+        invalid.write_text(json.dumps(dict(json.loads(path.read_text()), max_calls=0)))
+        assert "max_calls" in command("run", invalid, server.checkpoint, "private task", ok=False)
+        assert not server.checkpoint.exists() and not (root / "run.sqlite").exists()
         assert command("run", path, server.checkpoint, "private task").strip() == "done"
         assert server.requests == 2
         state = json.loads(server.checkpoint.read_text())
         assert state["agents"]["1"]["memory"]["tokens"] == 14
+        # Even a missing JSON export cannot authorize replacing an existing database.
+        server.checkpoint.unlink()
+        duplicate = command("run", path, server.checkpoint, "private task", ok=False)
+        assert "--resume" in duplicate and "run.sqlite" in duplicate
+        mismatch = command("run", path, server.checkpoint, "another task", "--resume", ok=False)
+        assert "task differs" in mismatch and "private task" not in mismatch
+        assert not server.checkpoint.exists()
+        assert command("run", path, server.checkpoint, "private task", "--resume").strip() == "done"
+        assert json.loads(server.checkpoint.read_text()) == state
+        assert command("run", path, server.checkpoint, "--resume").strip() == "done"
+        assert server.requests == 2
         # Recreate the exact crash boundary after settlement but before
         # the scheduler checkpoint. The cached calls must suffice on their own.
         db = root / "run.sqlite"
@@ -108,6 +127,8 @@ def main():
                 process.wait(timeout=5)
                 server.release.set()
         assert "unresolved external call" in command("resume", path, server.checkpoint, ok=False)
+        failed = command("run", path, server.checkpoint, "task", "--resume", ok=False)
+        assert "Resume cannot retry" in failed
         assert server.requests == 4
         server.shutdown()
     print("PASS: skill loading, token accounting, replay, trace privacy, lock and SIGKILL recovery")
