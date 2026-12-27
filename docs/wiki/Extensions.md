@@ -41,6 +41,26 @@
 
 全局允许名单限定普通工具的范围，主角色也能使用其中的工具。显式角色还要通过自己的 `allow`。上例中的 `worker: {}` 关闭默认工作角色的工具和团队权限。若省略整个 worker 条目，它会继承全局设置。手动转发的消息仍可能携带文件内容，角色授权无法代替数据隔离。
 
+## 让两个会话各读一份项目
+
+假设主项目位于 `/src/x-kernel`，另一份检出位于 `/src/next`。两份目录都有 `README.md` 和 `docs/runtime.md`。启动后，为两个新会话分别选择默认工作区和 `next`。
+
+```sh
+./x-studio /src/x-kernel/profiles/team.json --workspace next=/src/next
+```
+
+| 资源 | 默认会话 | 选择 next 的会话 |
+| --- | --- | --- |
+| `workspace_read` 的 `guide` | `/src/x-kernel/README.md` | `/src/next/README.md` |
+| `workspace_read` 的 `runtime` | `/src/x-kernel/docs/runtime.md` | `/src/next/docs/runtime.md` |
+| 技能目录 | `/src/x-kernel/fixtures/skills` | `/src/x-kernel/fixtures/skills` |
+
+1. [Application::from_file](../../crates/app/src/profile.rs) 解析配置文件的真实位置。配置位于 `profiles/` 时，工作区文件和技能目录基于其上一级。其他配置使用所在目录。启动位置只影响命令行中给出的相对路径，例如会话数据目录。MCP 子进程的参数按原样传递。
+2. `Application::with_workspace` 创建独立配置。在 Unix 上，[WorkspaceRoot](../../crates/tools/src/workspace/root.rs) 为目标目录保持打开的文件描述符，逐层拒绝符号链接，不改变进程工作目录。新目录只能复用原有别名，无法扩展权限。绝对路径、`..` 和含有外部 MCP 服务的配置不能切换目录。
+3. 每次执行前，宿主重新核验文件，生成[只读快照](../../crates/tools/src/workspace.rs)。同一次执行内的角色共享快照，执行中的文件改动会在下次挂载时体现。目录限制仅作用于工作区工具。用户手动转发的文字仍可能包含另一份项目的内容。
+
+从 `/tmp` 运行团队示例时，若启动报告找不到文件，检查终端中显示的别名和完整路径。若会话开始后报告连接失败，请检查模型服务。示例配置默认访问本机 8080 端口，也可以在 Studio 选择支持工具调用的模型。
+
 ## 一次普通工具调用经过哪些检查
 
 1. [ModelDriver::prepare](../../crates/app/src/driver.rs) 将 `Registry::list` 与角色授权取交集，检查保留名称，再加入团队动作和技能入口。

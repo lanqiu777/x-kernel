@@ -1,10 +1,7 @@
 //! Public API checks against an independent local HTTP listener.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -13,19 +10,8 @@ use tokio::{
 use x_agent::{Checkpoint, Control, JsonFile, Message, Snapshot, Status};
 use x_app::{Application, DriverHooks, Durable, Journal};
 
-struct Temp(PathBuf);
-impl Temp {
-    fn new(name: &str) -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("x-app-{name}-{}", std::process::id()));
-        std::fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-}
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+mod common;
+use common::Temp;
 
 async fn serve(listener: &TcpListener, answer: &str) -> Result<Value> {
     let (socket, _) = listener.accept().await?;
