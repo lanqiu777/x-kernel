@@ -1,6 +1,9 @@
 use crate::{
-    DriverHooks, Invocation, Journal, Library, Operation, Policy, RoleConfig, journal::Step,
-    library, session::Accounting, team,
+    DriverHooks, Invocation, Journal, Library, Operation, Policy, RoleConfig,
+    journal::{Site, Step},
+    library,
+    session::Accounting,
+    team,
 };
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
@@ -129,7 +132,7 @@ impl ModelDriver {
             let model_call = invocation(Operation::Model);
             self.hooks.before.check(&model_call)?;
             let reply = db
-                .once(step, format!("model.{round}"), key, async {
+                .once(step, Site::Model(round), key, async {
                     model
                         .generate(&req, &mut |update| {
                             self.stream.emit(&StreamEvent {
@@ -146,7 +149,7 @@ impl ModelDriver {
             accounting.record(usage);
             if reply.calls.is_empty() {
                 let action = Action::Finish(reply.text.clone());
-                db.remember(step, Exchange::new(req.prompt, req.turns, reply)?)
+                db.remember(step, Exchange::new(req.prompt, req.turns, reply)?, None)
                     .await?;
                 return Ok(Action::Record(
                     serde_json::to_value(accounting)?,
@@ -165,9 +168,10 @@ impl ModelDriver {
                     self.hooks
                         .before
                         .check(&invocation(Operation::Team(call.name.clone())))?;
+                    let team = (round, call.name.clone());
                     req.turns
                         .push(Turn::new(reply, vec![json!({"submitted":true})])?);
-                    db.remember(step, Exchange::tools(req.prompt, req.turns)?)
+                    db.remember(step, Exchange::tools(req.prompt, req.turns)?, Some(team))
                         .await?;
                     return Ok(Action::Record(
                         serde_json::to_value(accounting)?,
@@ -188,7 +192,11 @@ impl ModelDriver {
                 let value = db
                     .once(
                         step,
-                        format!("tool.{round}.{i}"),
+                        Site::Tool {
+                            round,
+                            index: i,
+                            name: call.name.clone(),
+                        },
                         serde_json::to_string(call)?,
                         async {
                             let raw = if call.name == library::READ {

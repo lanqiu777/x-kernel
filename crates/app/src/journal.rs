@@ -8,6 +8,9 @@ use std::{
 };
 use x_agent::{Checkpoint, JsonFile, Message, Snapshot, Status};
 use x_model::Exchange;
+mod timeline;
+pub(crate) use timeline::Site;
+pub use timeline::ToolSpan;
 
 /// Visible root conversation. Does not expose peer messages, tool output
 /// records, private model state, provider diagnostics or system instructions.
@@ -100,6 +103,7 @@ impl Journal {
         PRAGMA user_version=1;
         COMMIT;",
         )?;
+        timeline::init(&db)?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
 
@@ -185,7 +189,8 @@ impl Journal {
 
     // An interrupted external call has an unknown outcome. It must never
     // automatically be repeated, even if the reissued plan looks identical.
-    async fn claim(&self, s: Step, slot: String, identity: String) -> Result<Option<String>> {
+    async fn claim(&self, s: Step, site: Site, identity: String) -> Result<Option<String>> {
+        let slot = site.slot();
         self.with(move |db| {
             let tx = db.transaction()?;
             let row: Option<(String, Option<String>)> = tx
@@ -209,13 +214,15 @@ impl Journal {
                 "INSERT INTO events(agent,turn,kind) VALUES(?,?,?)",
                 params![s.agent, s.turn, format!("{slot}.started")],
             )?;
+            site.start(&tx, s)?;
             tx.commit()?;
             Ok(None)
         })
         .await
     }
 
-    async fn finish(&self, s: Step, slot: String, body: String) -> Result<()> {
+    async fn finish(&self, s: Step, site: Site, body: String) -> Result<()> {
+        let slot = site.slot();
         self.with(move |db| {
             let tx = db.transaction()?;
             let rows = tx.execute(
@@ -223,6 +230,7 @@ impl Journal {
                 params![body, s.agent, s.turn, slot],
             )?;
             ensure!(rows == 1, "unexpected settlement");
+            site.end(&tx, s, "completed")?;
             tx.execute(
                 "INSERT INTO events(agent,turn,kind) VALUES(?,?,?)",
                 params![s.agent, s.turn, format!("{slot}.finished")],
@@ -236,7 +244,7 @@ impl Journal {
     pub(crate) async fn once<T, F>(
         &self,
         s: Step,
-        slot: String,
+        site: Site,
         identity: String,
         work: F,
     ) -> Result<T>
@@ -244,26 +252,46 @@ impl Journal {
         T: serde::Serialize + serde::de::DeserializeOwned,
         F: std::future::Future<Output = Result<T>>,
     {
-        if let Some(saved) = self.claim(s, slot.clone(), identity).await? {
+        if let Some(saved) = self.claim(s, site.clone(), identity).await? {
             return Ok(serde_json::from_str(&saved)?);
         }
-        let result = work.await?;
-        self.finish(s, slot, serde_json::to_string(&result)?)
+        let result = match work.await {
+            Ok(result) => result,
+            Err(error) => {
+                // Keep the private claim unresolved even for a known local
+                // failure. A remote side effect may already have occurred.
+                if matches!(site, Site::Tool { .. }) {
+                    self.with(move |db| site.end(db, s, "failed")).await?;
+                }
+                return Err(error);
+            }
+        };
+        self.finish(s, site, serde_json::to_string(&result)?)
             .await?;
         Ok(result)
     }
 
-    pub(crate) async fn remember(&self, step: Step, exchange: Exchange) -> Result<()> {
+    pub(crate) async fn remember(
+        &self,
+        step: Step,
+        exchange: Exchange,
+        team: Option<(usize, String)>,
+    ) -> Result<()> {
         let body = serde_json::to_string(&exchange)?;
         // Local commit, no external operation. A retry must match this entry.
         self.with(move |db| {
-            let rows = db.execute(
+            let tx = db.transaction()?;
+            let rows = tx.execute(
                 "INSERT INTO records VALUES(?,?,'exchange','',?)
                  ON CONFLICT(agent,turn,slot) DO UPDATE SET body=excluded.body
                  WHERE body=excluded.body",
                 params![step.agent, step.turn, body],
             )?;
             ensure!(rows == 1, "conflicting exchange at {step:?}");
+            if let Some((round, name)) = team {
+                timeline::submitted(&tx, step, round, &name)?;
+            }
+            tx.commit()?;
             Ok(())
         })
         .await
@@ -355,20 +383,25 @@ mod tests {
         let path = dir.join("run");
         let s = Step { agent: 1, turn: 0 };
         let db = Journal::open(&path, true)?;
-        let run = || db.once(s, "tool.0".into(), "sensitive".into(), async { Ok(42) });
+        let tool = |index| Site::Tool {
+            round: 0,
+            index,
+            name: "echo".into(),
+        };
+        let run = || db.once(s, tool(0), "sensitive".into(), async { Ok(42) });
         assert_eq!(run().await?, 42);
-        db.claim(s, "tool.1".into(), "sensitive".into()).await?;
+        db.claim(s, tool(1), "sensitive".into()).await?;
         drop(db);
         let reopened = Journal::open(&path, false)?;
         let cached: i32 = reopened
-            .once(s, "tool.0".into(), "sensitive".into(), async {
+            .once(s, tool(0), "sensitive".into(), async {
                 panic!("double execution")
             })
             .await?;
         assert_eq!(cached, 42);
         assert!(
             reopened
-                .once::<i32, _>(s, "tool.1".into(), "sensitive".into(), async {
+                .once::<i32, _>(s, tool(1), "sensitive".into(), async {
                     panic!("unknown execution")
                 })
                 .await
@@ -376,13 +409,18 @@ mod tests {
         );
         assert!(
             reopened
-                .once::<i32, _>(s, "tool.0".into(), "changed".into(), async {
+                .once::<i32, _>(s, tool(0), "changed".into(), async {
                     panic!("plan changed")
                 })
                 .await
                 .is_err()
         );
         assert!(!reopened.trace().await?.join("").contains("sensitive"));
+        let spans = reopened.timeline().await?;
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].status, "completed");
+        assert_eq!(spans[1].status, "interrupted");
+        assert_eq!(Journal::reader(&path)?.timeline().await?, spans);
         drop(reopened);
         std::fs::remove_dir_all(dir)?;
         Ok(())

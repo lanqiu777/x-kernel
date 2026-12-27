@@ -68,8 +68,11 @@ fn driver() -> ModelDriver {
 
 #[tokio::test]
 async fn model_dispatch_runs_named_worker_and_rejoins() -> Result<()> {
+    let db = crate::Journal::memory()?;
+    let mut driver = driver();
+    driver.journal = Some(db.clone());
     let rt = Runtime {
-        driver: Arc::new(driver()),
+        driver: Arc::new(driver),
         limits: Limits {
             parallel: 1,
             ..Default::default()
@@ -80,6 +83,19 @@ async fn model_dispatch_runs_named_worker_and_rejoins() -> Result<()> {
     assert_eq!(state.agents[&1].status, Status::Done("finished".into()));
     assert_eq!(state.agents[&2].role, "reader");
     assert_eq!(state.agents[&2].status, Status::Done("read".into()));
+    let spans = db.timeline().await?;
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| span.name.as_str())
+            .collect::<Vec<_>>(),
+        ["spawn", "list_agents", "inspect_agent", "join"],
+    );
+    assert!(
+        spans
+            .iter()
+            .all(|span| span.kind == "team" && span.status == "submitted" && span.agent == 1)
+    );
     Ok(())
 }
 
