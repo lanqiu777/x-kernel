@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod api;
 mod assets;
+#[cfg(unix)]
+mod background;
 mod demo;
 mod launch;
 mod office;
@@ -90,7 +92,28 @@ async fn main() -> Result<()> {
         println!("{}", launch::USAGE);
         return Ok(());
     }
-    let launch = launch::Launch::parse(args).await?;
+    #[cfg(unix)]
+    if background::command(&args).await? {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    let daemon = args.first().is_some_and(|s| s == "--background-child");
+    #[cfg(unix)]
+    if daemon {
+        rustix::process::setsid()?;
+        if let Err(e) = serve(args.into_iter().skip(1).collect(), true).await {
+            println!("Studio startup failed: {e:#}");
+            return Err(e);
+        }
+        return Ok(());
+    }
+    serve(args, false).await
+}
+
+async fn serve(args: Vec<String>, daemon: bool) -> Result<()> {
+    let launch = launch::Launch::parse(args, daemon).await?;
+    #[cfg(unix)]
+    let dir = launch.dir.clone();
     let studio = Studio::open(launch.apps, launch.dir, launch.setup, launch.session_tools).await?;
     let port = launch.port;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
@@ -100,12 +123,36 @@ async fn main() -> Result<()> {
         host: host.clone(),
         bearer: format!("Bearer {token}"),
     };
-    println!("http://{host}/#token={token}");
+    let url = format!("http://{host}/#token={token}");
+    #[cfg(unix)]
+    let _socket = if daemon {
+        Some(background::serve(
+            &dir,
+            url.clone(),
+            studio.shutdown.clone(),
+        )?)
+    } else {
+        None
+    };
+    println!("{url}");
     eprintln!("只在本机打开完整链接，请勿分享。按 Ctrl+C 停止。");
     let stop = studio.shutdown.clone();
     axum::serve(listener, routes(studio.clone(), access))
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            #[cfg(unix)]
+            let terminate = async {
+                if let Ok(mut sig) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    sig.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            #[cfg(not(unix))]
+            let terminate = std::future::pending::<()>();
+            tokio::select! {_=tokio::signal::ctrl_c()=>(),_=terminate=>(),_=stop.cancelled()=>()}
+
             stop.cancel();
         })
         .await?;

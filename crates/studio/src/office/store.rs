@@ -125,11 +125,16 @@ impl Office {
     }
 
     pub async fn contacts(&self, id: String) -> Result<Vec<(String, String)>> {
-        self.with(move|db|{
-            let mut stmt=db.prepare("SELECT id, CASE WHEN lead=?1 THEN 'report' ELSE 'lead' END
-              FROM sessions WHERE lead=?1 OR id=(SELECT lead FROM sessions WHERE id=?1) ORDER BY id")?;
-            Ok(stmt.query_map([id],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
-        }).await
+        self.with(move |db| {
+            let mut stmt = db.prepare(
+                "SELECT id, CASE WHEN lead=?1 THEN 'report' ELSE 'lead' END
+              FROM sessions WHERE lead=?1 OR id=(SELECT lead FROM sessions WHERE id=?1) ORDER BY id"
+            )?;
+            Ok(stmt
+                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await
     }
 
     pub async fn enqueue(

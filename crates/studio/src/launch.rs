@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use x_app::Application;
 
 pub const USAGE: &str = "x-studio [--setup | --demo | --deepseek | PROFILE] [DIRECTORY] [PORT]
+x-studio start [--setup | --deepseek | PROFILE] [DIRECTORY] [PORT]
+x-studio status | open | stop [DIRECTORY]   (macOS/Linux, default ~/.x-kernel/studio)
   --workspace NAME=ROOT   grant an alternate root for the profile's file aliases (repeatable)
   --session-tools         let root agents propose mail to their immediate leads/reports
   --setup                 configure models in Studio (default). No environment keys.
@@ -21,7 +23,7 @@ pub struct Launch {
 }
 
 impl Launch {
-    pub async fn parse(args: Vec<String>) -> Result<Self> {
+    pub async fn parse(args: Vec<String>, background: bool) -> Result<Self> {
         let mut args = args.into_iter();
         let mut pos = Vec::new();
         let mut roots = BTreeMap::new();
@@ -56,10 +58,7 @@ impl Launch {
         let setup = mode == "--setup";
         let mut dir = match pos.get(1) {
             Some(path) => PathBuf::from(path),
-            None if setup => PathBuf::from(
-                std::env::var_os("HOME").context("set HOME or supply a data directory")?,
-            )
-            .join(".x-kernel/studio"),
+            None if setup || background => default_dir()?,
             None => PathBuf::from(".runs/studio"),
         };
         let port = pos
@@ -119,4 +118,11 @@ impl Launch {
             _demo: demo,
         })
     }
+}
+
+pub fn default_dir() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("HOME").context("set HOME or supply a data directory")?)
+            .join(".x-kernel/studio"),
+    )
 }

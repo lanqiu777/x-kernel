@@ -1,4 +1,5 @@
 """Optional browser regression test. Run after building x-studio."""
+import json
 import os
 import signal
 import subprocess
@@ -7,6 +8,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 from studio_demo import fixture, studio
+from providers import Provider, KEY, setup
 
 
 def main():
@@ -121,6 +123,56 @@ def main():
             finally:
                 demo.send_signal(signal.SIGINT)
                 demo.wait(timeout=18)
+        with fixture(Provider) as config, setup(config.parent / "data") as api:
+            endpoint = json.loads(config.read_text())["model"]["endpoint"].removesuffix("/chat")
+            page.goto(api.base + "#token=" + api.token)
+            button("先配置模型").click()
+            page.get_by_label("配置名称").fill("本地测试")
+            secret = page.get_by_label("API Key", exact=True)
+            secret.fill("must-be-cleared")
+            page.get_by_label("服务地址").fill(endpoint + "/locked")
+            expect(secret).to_have_value("")
+            capture("settings")
+            secret.fill(KEY)
+            button("测试连接").click()
+            expect(page.get_by_text("连接成功", exact=False)).to_be_visible()
+            button("保存配置").click()
+            button("用于新会话").click()
+            for name in ("研发", "独立想法"):
+                field.fill(name)
+                field.press("Enter")
+                expect(page.locator(".top strong")).to_have_text(name)
+                expect(page.locator(".assistant")).to_have_count(1)
+                if name == "研发":
+                    button("新建会话").click()
+            button("会话协作").click()
+            page.get_by_label("上级会话").select_option(index=1)
+            button("保存关系").click()
+            expect(page.get_by_text("协作关系已保存")).to_be_visible()
+            capture("relations")
+            button("写消息").click()
+            page.get_by_label("接收会话").select_option(index=1)
+            button("引用最近回答").click()
+            expect(page.get_by_label("消息内容")).not_to_be_empty()
+            page.get_by_label("消息内容").fill("仅转交这条结论")
+            button("发送到收件箱").click()
+            expect(page.get_by_text("已发送，等待接收方确认")).to_be_visible()
+            button("关闭协作").click()
+            button("协作树").click()
+            expect(page.locator(".session-tree ol .history")).to_have_count(1)
+            page.locator(".history").filter(has_text="研发").click()
+            expect(page.locator(".top strong")).to_have_text("研发")
+            button("会话协作").click()
+            button("收件箱").click()
+            expect(page.get_by_text("仅转交这条结论")).to_be_visible()
+            capture("mail")
+            page.set_viewport_size({"width": 390, "height": 780})
+            capture("mobile-mail")
+            button("接收并执行").click()
+            expect(page.locator(".assistant")).to_have_count(2)
+            assert KEY not in page.evaluate("JSON.stringify([localStorage,sessionStorage])")
+            assert not errors, errors
+            print("PASS: model setup, test, isolated sessions, lead tree, approval and follow-up")
         browser.close()
         print("Studio browser OK: navigation, drafts, follow-up, panels, Wiki, theme, mobile")
 

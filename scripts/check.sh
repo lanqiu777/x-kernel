@@ -15,4 +15,7 @@ python3 scripts/recovery.py
 python3 sdk/python/check.py
 python3 scripts/team.py
 python3 scripts/studio.py
+python3 scripts/studio_teams.py
+python3 scripts/providers.py
+python3 scripts/accept_studio.py target/debug/x-studio
 python3 scripts/wiki.py --check

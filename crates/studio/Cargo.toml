@@ -20,3 +20,6 @@ tokio-util.workspace = true
 rusqlite = { version = "0.37", features = ["bundled"] }
 x-tools.workspace = true
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }

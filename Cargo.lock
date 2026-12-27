@@ -1623,6 +1623,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

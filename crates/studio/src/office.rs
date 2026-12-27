@@ -165,14 +165,19 @@ async fn decide(
                 .await
                 .map_err(|_| Error(StatusCode::CONFLICT, "送达状态未知，请核对会话记录"))?;
         } else {
+            let marker = x_agent::Message::User(text.clone());
             let result = s
                 .start(id.clone(), None, move |app, path| async move {
                     app.follow_up(path, &text).await
                 })
                 .await;
             if let Err(e) = result {
-                if e.0.is_client_error() {
-                    s.office.settle(mail, false).await?;
+                // The SQLite commit may have succeeded before a portable
+                // snapshot export failed. Never make that message retryable.
+                let snapshot = x_app::Journal::reader(&s.path(&id)?)?.load().await?;
+                if let Some(root) = snapshot.agents.get(&1) {
+                    let saved = root.inbox.contains(&marker) || root.history.contains(&marker);
+                    s.office.settle(mail, saved).await?;
                 }
                 return Err(e);
             }

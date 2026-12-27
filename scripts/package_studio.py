@@ -40,8 +40,11 @@ def package():
         folder.mkdir()
         for program in ["x-studio", "x-app"]:
             shutil.copy2(build / program, folder)
-        (folder / "profiles").mkdir()
-        shutil.copy2(ROOT / "profiles/deepseek.json", folder / "profiles")
+        for name_in_repo in ("profiles/deepseek.json", "profiles/team.json",
+                             "fixtures/skills/summary/SKILL.md", "README.md", "docs/runtime.md"):
+            dest = folder / name_in_repo
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name_in_repo, dest)
         shutil.copy2(ROOT / "crates/studio/web/licenses.txt", folder)
         (folder / "README.txt").write_text(f"""x-kernel Studio · {host}
 版本 {commit}
@@ -52,7 +55,12 @@ def package():
 发送一个任务，观察流式预览。查看 Agent 和工具调用，完成后点击「从这里分支」。
 本地演示使用模拟模型和两个真实调度的工作成员。Ctrl+C 正常退出时删除演示数据。
 
-在线模式先在终端设置 DEEPSEEK_API_KEY，再执行 ./x-studio --deepseek
+网页配置模型可运行 ./x-studio --setup，进入「模型设置」。密钥仅驻留内存，退出后需再次输入。
+后台运行 ./x-studio start，使用 ./x-studio open 找回地址，./x-studio stop 退出。
+团队工作台 ./x-studio profiles/team.json "$HOME/.x-kernel/team" --session-tools
+默认模型指向本机 8080。可在网页添加并选择支持工具的模型，测试连接和发送任务可能计费。
+团队示例允许读取包内的 README.md 和 docs/runtime.md。
+DeepSeek 快捷模式先在终端设置 DEEPSEEK_API_KEY，再执行 ./x-studio --deepseek
 会实际调用模型，可能产生费用。默认在当前目录 .runs/studio 保存数据。
 自定义配置使用 ./x-studio PROFILE [DIRECTORY] [PORT]，读取 X_KERNEL_API_KEY。
 命令行工具可用 ./x-app --help 查看，示例预检为 ./x-app check profiles/deepseek.json
@@ -61,6 +69,9 @@ def package():
             launcher = folder / "Studio.command"
             launcher.write_text('#!/bin/zsh\nset -eu\ncd "${0:A:h}"\nexec ./x-studio --demo\n')
             launcher.chmod(0o755)
+            setup = folder / "Setup.command"
+            setup.write_text('#!/bin/zsh\nset -eu\ncd "${0:A:h}"\nexec ./x-studio --setup\n')
+            setup.chmod(0o755)
         run("./x-app", "check", "profiles/deepseek.json", cwd=folder)
         with tarfile.open(output, "w:gz") as archive:
             archive.add(folder, arcname=name)
@@ -69,6 +80,7 @@ def package():
         extracted.mkdir()
         run("tar", "-xzf", output, "-C", extracted)
         run(sys.executable, ROOT / "scripts/accept_studio.py", extracted / name / "x-studio", cwd=extracted)
+        run(sys.executable, ROOT / "scripts/studio_teams.py", extracted / name / "x-studio", cwd=extracted)
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     (DIST / (output.name + ".sha256")).write_text(f"{digest}  {output.name}\n")
     print(output, digest)

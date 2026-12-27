@@ -69,12 +69,35 @@ def review(api):
     print("PASS: embedded UI, manual, reconnect, topology, tools and isolated historical fork")
 
 
+def background(exe, cwd, env):
+    def cli(*args, ok=True):
+        result = subprocess.run([exe, *args], cwd=cwd, env=env, capture_output=True,
+                                text=True, timeout=35)
+        assert (result.returncode == 0) == ok, result.stderr
+        return result.stdout.strip()
+
+    directory = "service"
+    url = cli("start", "--setup", directory)
+    try:
+        assert cli("status", directory) == "running"
+        assert cli("open", directory) == url
+        assert Client(url).call()["setup"]
+        cli("start", "--setup", directory, ok=False)
+        assert not any(url.encode() in f.read_bytes() for f in
+                       (Path(cwd) / directory).rglob("*") if f.is_file())
+    finally:
+        cli("stop", directory)
+    cli("status", directory, ok=False)
+    print("PASS: detached launch, private reconnect, directory lock, graceful stop")
+
+
 def main():
     binary = Path(sys.argv[1]).resolve()
     env = {k:v for k,v in os.environ.items() if not k.startswith(("X_KERNEL_", "DEEPSEEK_"))}
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
     with tempfile.TemporaryDirectory() as tmp:
         exe = shutil.copy2(binary, tmp)
+        background(exe, tmp, env)
         with subprocess.Popen([exe, "--demo"], cwd=tmp, env=env, stdout=subprocess.PIPE, text=True) as proc:
             try:
                 url = proc.stdout.readline().strip()
