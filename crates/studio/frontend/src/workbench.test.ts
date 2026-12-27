@@ -59,3 +59,10 @@ describe('model presets', () => {
     expect(spec.model.reasoning).toEqual([])
   })
 })
+
+it('keeps extensionless imports unambiguous on case-insensitive systems', () => {
+  const files = Object.keys(import.meta.glob('./**/*.{ts,tsx}'))
+  const stems = files.map((path) => path.replace(/\.tsx?$/, '').toLowerCase())
+  expect(stems.length).toBeGreaterThan(1)
+  expect(new Set(stems).size).toBe(stems.length)
+})
