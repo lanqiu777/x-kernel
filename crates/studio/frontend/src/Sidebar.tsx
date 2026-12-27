@@ -1,5 +1,5 @@
 import { useState, type RefObject } from 'react'
-import { BookOpen, Plus, Search, X, MessagesSquare } from 'lucide-react'
+import { GitFork, BookOpen, Plus, Search, X, MessagesSquare } from 'lucide-react'
 import { groupDate, labels, matches, type Summary } from './domain'
 
 export function Mark() {
@@ -73,6 +73,7 @@ export function Sidebar({ items, current, choose, manual, online, busy, close, i
               title={s.title + ' · ' + labels[s.status]}
               onClick={() => choose(s.id)}
             >
+              {s.branch && <GitFork aria-label="分支" />}
               <span>{s.title}</span>
               <i className={'dot ' + s.status} aria-label={labels[s.status]} />
             </button>

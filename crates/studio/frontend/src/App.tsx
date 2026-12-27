@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, Moon, Network, PanelLeft, Sun, ChevronRight } from 'lucide-react'
+import { Wrench, Activity, Moon, Network, PanelLeft, Sun, ChevronRight } from 'lucide-react'
 import { useStudio } from './api'
 import { Manual } from './Article'
 import { Composer } from './Composer'
@@ -9,6 +9,8 @@ import { Inspector, Modal, type Panel } from './Inspector'
 import { Sidebar } from './Sidebar'
 import { Emblem, Starters } from './Welcome'
 
+import { Branches, ForkForm } from './Branches'
+import './branches.css'
 const compact = matchMedia('(max-width: 800px)')
 function initialTheme() {
   try {
@@ -35,9 +37,14 @@ export function App() {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const input = useRef<HTMLTextAreaElement>(null)
   const search = useRef<HTMLInputElement>(null)
-  const { list, detail, trace, mutation } = useStudio(id, panel === 'trace')
+  const [point, setPoint] = useState<number | null>(null)
+  const { list, detail, trace, tools, fork, mutation } = useStudio(
+    id,
+    panel === 'trace',
+    panel === 'tools',
+  )
   const current = detail.data
-  const busy = mutation.isPending
+  const busy = mutation.isPending || fork.isPending
   const online = list.isSuccess
   const failure = mutation.error || list.error || detail.error
   const model = list.data?.model || '本地服务'
@@ -90,7 +97,7 @@ export function App() {
   }, [])
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || panel || e.isComposing) return
+      if (!(e.metaKey || e.ctrlKey) || panel || point || e.isComposing) return
       if (e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setNav(true)
@@ -165,6 +172,10 @@ export function App() {
               <button aria-label="Agent 成员" onClick={() => show('agents')}>
                 <Network /> <span>Agent {current.agents.length}</span>
               </button>
+              <button aria-label="工具调用" onClick={() => show('tools')}>
+                <Wrench />
+                <span>工具</span>
+              </button>
               <button aria-label="运行事件" onClick={() => show('trace')}>
                 <Activity /> <span>事件</span>
               </button>
@@ -201,9 +212,11 @@ export function App() {
               <Emblem />
               <h1>今天想完成什么？</h1>
               <p>
-                {model === '本地演示'
-                  ? '当前为本地回显演示，退出后会清除会话。'
-                  : '描述你的任务，或从下方的示例开始。'}
+                {model === '团队演示'
+                  ? '本地模拟模型 · 发送任一任务，体验双成员发布演练。'
+                  : model === '本地演示'
+                    ? '当前为本地回显演示，退出后会清除会话。'
+                    : '描述你的任务，或从下方的示例开始。'}
               </p>
               {composer}
               <Starters
@@ -218,13 +231,51 @@ export function App() {
           </div>
         ) : current ? (
           <>
-            <Conversation key={id} detail={current} />
+            <Branches detail={current} items={list.data?.sessions || []} choose={choose} busy={busy} />
+            <Conversation
+              key={id}
+              detail={current}
+              busy={busy}
+              branch={(n) => {
+                fork.reset()
+                setPoint(n)
+              }}
+            />
             <div className="dock">{composer}</div>
           </>
         ) : (
           <div className="pending">{failure ? '请从侧栏选择其他会话或新建会话。' : '正在读取消息…'}</div>
         )}
       </main>
+      {point !== null && (
+        <Modal
+          name="创建分支"
+          close={() => {
+            if (!busy) setPoint(null)
+          }}
+        >
+          <ForkForm
+            answer={point}
+            pending={busy}
+            error={fork.error?.message}
+            close={() => {
+              if (!busy) setPoint(null)
+            }}
+            submit={(name) =>
+              fork.mutate(
+                { name, answer: point },
+                {
+                  onSuccess: (result) => {
+                    setPoint(null)
+                    setTarget(1)
+                    select(result.id)
+                  },
+                },
+              )
+            }
+          />
+        </Modal>
+      )}
       {panel === 'wiki' ? (
         <Modal name="开发者 Wiki" close={close}>
           <Manual close={close} />
@@ -238,6 +289,8 @@ export function App() {
               change={show}
               detail={current}
               close={close}
+              tools={tools.data}
+              toolsError={tools.error}
               events={trace.data}
               error={trace.error}
               target={(n) => {

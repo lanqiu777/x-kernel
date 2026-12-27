@@ -1,0 +1,102 @@
+.relations {
+  display: flex;
+  gap: 8px;
+  padding: 8px 24px;
+  overflow: auto;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
+}
+.relations button,
+.fork {
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+  gap: 5px;
+  padding: 5px 8px;
+}
+.relations button {
+  background: var(--surface);
+  color: var(--accent);
+}
+.relations span {
+  max-width: 165px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.relations svg,
+.fork svg {
+  width: 15px;
+  height: 15px;
+}
+.answer-actions {
+  display: flex;
+  gap: 5px;
+}
+dialog:has(.branch-form) {
+  border-radius: 20px;
+}
+.branch-form {
+  width: min(410px, 92vw);
+  padding: 24px;
+  display: grid;
+  gap: 18px;
+}
+.branch-form p {
+  color: var(--muted);
+  line-height: 1.7;
+}
+.branch-form strong {
+  font-size: 18px;
+}
+.branch-form input {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-top: 8px;
+  padding: 10px;
+}
+.preview {
+  white-space: pre-wrap;
+  line-height: 1.85;
+  font-size: 15px;
+  padding-bottom: 12px;
+}
+.preview::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  vertical-align: middle;
+  border-radius: 2px;
+  background: var(--accent);
+  margin-left: 3px;
+}
+.preview-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--accent);
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.history svg {
+  color: var(--accent);
+  width: 14px;
+}
+.history span {
+  flex: 1;
+  text-align: left;
+}
+@media (max-width: 530px) {
+  .top .status {
+    display: none;
+  }
+  .top {
+    gap: 1px;
+  }
+  .relations {
+    padding: 7px 12px;
+  }
+}

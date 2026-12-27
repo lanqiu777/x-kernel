@@ -10,7 +10,24 @@ export const labels = {
   cancelled: '已取消',
 }
 export type Status = keyof typeof labels
-export type Summary = { id: string; title: string; updated: number; status: Status }
+export type ToolSpan = {
+  id: number
+  agent: number
+  turn: number
+  round: number
+  name: string
+  kind: 'tool' | 'team' | 'skill'
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | 'submitted'
+  started_ms: number
+  finished_ms: number | null
+}
+export type Summary = {
+  branch?: { name: string; parent: string; answer: number } | null
+  id: string
+  title: string
+  updated: number
+  status: Status
+}
 export type Agent = {
   id: number
   parent: number | null
@@ -20,6 +37,7 @@ export type Agent = {
   turns: number
 }
 export type Detail = Summary & {
+  fork_points?: number[]
   agents: Agent[]
   messages: { role: 'user' | 'assistant'; text: string }[]
   tokens: number

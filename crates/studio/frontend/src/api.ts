@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Command, Detail, Page, Summary, Trace } from './domain'
+import type { Command, Detail, Page, Summary, ToolSpan, Trace } from './domain'
 
 function credentials() {
   const value = new URLSearchParams(location.hash.slice(1)).get('token')
@@ -34,7 +34,16 @@ async function request<T>(path: string, signal?: AbortSignal, body?: object): Pr
   return data
 }
 
-export function useStudio(id: string, traceOpen: boolean) {
+export function openStream(id: string, signal: AbortSignal) {
+  return fetch('/api/sessions/' + encodeURIComponent(id) + '/stream', {
+    headers: { Authorization: 'Bearer ' + token },
+    signal,
+    cache: 'no-store',
+    redirect: 'error',
+  })
+}
+
+export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean) {
   const client = useQueryClient()
   const path = 'sessions/' + encodeURIComponent(id)
   const list = useQuery({
@@ -54,6 +63,19 @@ export function useStudio(id: string, traceOpen: boolean) {
     refetchInterval: 2500,
     queryFn: ({ signal }) => request<Trace[]>(path + '/trace', signal),
   })
+  const tools = useQuery({
+    queryKey: ['tools', id],
+    enabled: !!id && toolsOpen,
+    queryFn: ({ signal }) => request<ToolSpan[]>(path + '/tools', signal),
+    refetchInterval: detail.data?.status === 'running' ? 750 : 3500,
+  })
+  const fork = useMutation({
+    mutationFn: (body: { answer: number; name: string }) =>
+      request<{ id: string }>(path + '/fork', undefined, body),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['sessions'] })
+    },
+  })
   const mutation = useMutation({
     mutationFn: (cmd: Command) => {
       if (!id && cmd.action !== 'send') throw Error('请先选择会话。')
@@ -66,7 +88,7 @@ export function useStudio(id: string, traceOpen: boolean) {
       }
     },
   })
-  return { list, detail, trace, mutation }
+  return { list, detail, trace, tools, fork, mutation }
 }
 
 export function useManual() {

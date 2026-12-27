@@ -1,15 +1,32 @@
 import { useEffect, useRef } from 'react'
 import { Article, CopyButton } from './Article'
 import { Mark } from './Sidebar'
-import type { Detail } from './domain'
+import { terminal, type Detail } from './domain'
+import { useLive } from './live'
+import { GitFork, Radio } from 'lucide-react'
 
-export function Conversation({ detail }: { detail: Detail }) {
+export function Conversation({
+  detail,
+  branch,
+  busy,
+}: {
+  detail: Detail
+  branch: (answer: number) => void
+  busy: boolean
+}) {
+  const active = !terminal(detail.status) && detail.status !== 'offline'
+  const live = useLive(detail.id, active)
+  let answers = 0
+  const rows = detail.messages.map((message) => ({
+    ...message,
+    answer: message.role === 'assistant' ? ++answers : 0,
+  }))
   const feed = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   useEffect(() => {
     const node = feed.current!
-    if (pinned.current || detail.messages.at(-1)?.role === 'user') node.scrollTop = node.scrollHeight
-  }, [detail.messages])
+    if (pinned.current) node.scrollTop = node.scrollHeight
+  }, [detail.messages, live.text])
   return (
     <div
       className="feed"
@@ -19,7 +36,7 @@ export function Conversation({ detail }: { detail: Detail }) {
       }}
     >
       <div role="log" aria-label="消息" className="thread">
-        {detail.messages.map(({ role, text }, index) => (
+        {rows.map(({ role, text, answer }, index) => (
           <article key={index} className={role}>
             {role === 'user' ? (
               <p>{text}</p>
@@ -29,12 +46,35 @@ export function Conversation({ detail }: { detail: Detail }) {
                   <Mark /> x-kernel
                 </div>
                 <Article text={text} />
-                <CopyButton read={() => text} />
+                <div className="answer-actions">
+                  <CopyButton read={() => text} />
+                  {detail.fork_points?.includes(answer) && (
+                    <button
+                      className="fork"
+                      disabled={busy}
+                      aria-label={'从回答 ' + answer + ' 创建分支'}
+                      onClick={() => branch(answer)}
+                    >
+                      <GitFork />
+                      从这里分支
+                    </button>
+                  )}
+                </div>
               </>
             )}
           </article>
         ))}
-        {detail.status === 'running' && (
+        {active && live.text && (
+          <div>
+            <div className="preview-title">
+              <Radio />
+              实时预览{live.clipped ? ' · 预览已达上限，等待完整回答' : ''}
+            </div>
+            <div className="preview">{live.text}</div>
+          </div>
+        )}
+        {active && live.retrying && <p className="working">正在重连预览，仍会刷新已保存的消息。</p>}
+        {detail.status === 'running' && !live.text && !live.retrying && (
           <p className="working" role="status">
             <i />
             正在处理任务…
