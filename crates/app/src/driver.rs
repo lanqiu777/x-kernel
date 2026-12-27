@@ -46,7 +46,7 @@ impl ModelDriver {
         let role = team::role_config(self, agent)?;
         let mut tools: Vec<_> = self
             .tools
-            .list()
+            .list_for(agent.parent.is_none())
             .into_iter()
             .filter(|s| role.is_none_or(|r| r.allow.contains(&s.name)))
             .map(|s| Tool {

@@ -29,6 +29,11 @@ pub struct Spec {
 
 #[async_trait]
 pub trait Tool: Send + Sync {
+    /// Host extensions can reserve tools for the team's root even when an
+    /// unconfigured worker would normally inherit all ordinary tools.
+    fn root_only(&self) -> bool {
+        false
+    }
     async fn call(&self, input: Value) -> Result<Value>;
 }
 type Entry = (Spec, Arc<dyn Tool>);
@@ -92,12 +97,16 @@ impl Registry {
     }
 
     pub fn list(&self) -> Vec<Spec> {
+        self.list_for(true)
+    }
+
+    pub fn list_for(&self, root: bool) -> Vec<Spec> {
         let allowed = self.allowed.read().unwrap();
         self.entries
             .read()
             .unwrap()
             .values()
-            .filter(|(s, _)| allowed.contains(&s.name))
+            .filter(|(s, tool)| allowed.contains(&s.name) && (root || !tool.root_only()))
             .map(|(s, _)| s.clone())
             .collect()
     }
