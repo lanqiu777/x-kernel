@@ -23,7 +23,7 @@ impl Error {
     pub fn missing() -> Self {
         Self(StatusCode::NOT_FOUND, "未找到会话")
     }
-    fn invalid() -> Self {
+    pub fn invalid() -> Self {
         Self(StatusCode::BAD_REQUEST, "请检查请求字段和消息长度")
     }
     fn closed() -> Self {
@@ -49,6 +49,8 @@ impl IntoResponse for Error {
 #[serde(deny_unknown_fields)]
 pub struct New {
     text: String,
+    workspace: Option<String>,
+    provider: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,15 +77,23 @@ fn check(text: String) -> ApiResult<String> {
     Ok(text)
 }
 
-pub async fn list(State(s): App) -> Json<Value> {
-    Json(json!({"model":s.model,"sessions":s.list().await}))
+pub async fn list(State(s): App) -> Reply {
+    let sessions = s.office.annotate(s.list().await).await?;
+    Ok(Json(
+        json!({"model":s.model,"sessions":sessions,"setup":s.setup,"session_tools":s.session_tools,
+        "workspaces":s.apps.keys().collect::<Vec<_>>() }),
+    ))
 }
 
 pub async fn create(State(s): App, input: Input<New>) -> Reply {
     let Json(payload) = input.map_err(|_| Error::invalid())?;
     let text = check(payload.text)?;
     let id = crate::random_hex::<16>()?;
-    s.start(id.clone(), move |app, path| async move {
+    let choice = (
+        payload.workspace.unwrap_or_else(|| "default".into()),
+        payload.provider.unwrap_or_else(|| "default".into()),
+    );
+    s.start(id.clone(), Some(choice), move |app, path| async move {
         app.session(path, &text).await
     })
     .await?;
@@ -92,6 +102,12 @@ pub async fn create(State(s): App, input: Input<New>) -> Reply {
 
 pub async fn detail(State(s): App, Path(id): Path<String>) -> Reply {
     let (summary, _, failed) = s.lookup(&id).await?;
+    let summary = s
+        .office
+        .annotate(vec![summary])
+        .await?
+        .pop()
+        .ok_or_else(Error::missing)?;
     let db = Journal::reader(&s.path(&id)?)?;
     let snapshot = db.load().await?;
     let agents: Vec<_> = snapshot.agents.values().map(AgentInfo::from).collect();
@@ -151,15 +167,14 @@ pub async fn control(State(s): App, Path(id): Path<String>, input: Input<Command
     let (summary, handle, _) = s.lookup(&id).await?;
     match (handle, cmd.action) {
         (None, Action::Restore) if summary.status == "offline" && agent == 1 => {
-            s.start(
-                id.clone(),
-                |app, path| async move { app.resume(path).await },
-            )
+            s.start(id.clone(), None, |app, path| async move {
+                app.resume(path).await
+            })
             .await?;
         }
         (None, Action::Send) if summary.status == "done" && agent == 1 => {
             let text = check(cmd.text.ok_or_else(Error::invalid)?)?;
-            s.start(id.clone(), move |app, path| async move {
+            s.start(id.clone(), None, move |app, path| async move {
                 app.follow_up(path, &text).await
             })
             .await?;

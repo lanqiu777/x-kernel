@@ -1,6 +1,8 @@
 //! Session discovery and control. SQLite owns history. This index keeps only
 //! small list entries and the control channels of currently running sessions.
 use crate::api::{ApiResult, Error};
+use crate::office::{self, Binding, Office};
+use crate::providers::Providers;
 use crate::stream::{self, Feed};
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
@@ -20,7 +22,11 @@ use x_app::{Application, Branch, Journal, Session};
 const CAPACITY: usize = 8;
 type Index = BTreeMap<String, Entry>;
 pub struct Studio {
-    app: Application,
+    pub apps: BTreeMap<String, Application>,
+    pub office: Office,
+    pub providers: Providers,
+    pub setup: bool,
+    pub session_tools: bool,
     pub model: String,
     dir: PathBuf,
     entries: Mutex<Index>,
@@ -36,6 +42,10 @@ pub struct Summary {
     pub status: &'static str,
     updated: u64,
     branch: Option<Branch>,
+    #[serde(flatten)]
+    binding: Binding,
+    pub lead: Option<String>,
+    pub pending: u64,
 }
 
 struct Entry {
@@ -87,7 +97,13 @@ fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn row(id: String, state: &Snapshot, updated: u64, branch: Option<Branch>) -> Result<Summary> {
+fn row(
+    id: String,
+    state: &Snapshot,
+    updated: u64,
+    branch: Option<Branch>,
+    binding: Binding,
+) -> Result<Summary> {
     let root = state.agents.get(&1).context("missing root")?;
     Ok(Summary {
         id,
@@ -96,13 +112,21 @@ fn row(id: String, state: &Snapshot, updated: u64, branch: Option<Branch>) -> Re
             .map(|b| b.name.clone())
             .unwrap_or_else(|| root.task.chars().take(70).collect()),
         branch,
+        binding,
+        lead: None,
+        pending: 0,
         status: status(state, false),
         updated,
     })
 }
 
 impl Studio {
-    pub async fn open(app: Application, model: String, dir: PathBuf) -> Result<Arc<Self>> {
+    pub async fn open(
+        apps: BTreeMap<String, Application>,
+        dir: PathBuf,
+        setup: bool,
+        session_tools: bool,
+    ) -> Result<Arc<Self>> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
@@ -118,6 +142,13 @@ impl Studio {
             .open(dir.join(".studio.lock"))?;
         lock.try_lock()
             .context("another Studio owns this directory")?;
+        let app = apps.get("default").context("missing default application")?;
+        let providers = Providers::open(&dir, app)?;
+        let model = providers
+            .model("default")
+            .context("missing default model")?;
+        let office = Office::open(&dir)?;
+        let default = Binding::new(app, "default".into(), "default".into())?;
         let mut entries = Index::new();
         for item in fs::read_dir(&dir)? {
             let item = item?;
@@ -137,7 +168,8 @@ impl Studio {
             let result = async {
                 let db = Journal::reader(&path)?;
                 let state = db.load().await?;
-                row(id.into(), &state, updated, db.branch().await?)
+                let binding = office.bind(id, &default).await?;
+                row(id.into(), &state, updated, db.branch().await?, binding)
             }
             .await;
             match result {
@@ -156,7 +188,11 @@ impl Studio {
             }
         }
         Ok(Arc::new(Self {
-            app,
+            apps,
+            providers,
+            office,
+            setup,
+            session_tools,
             model,
             entries: Mutex::new(entries),
             dir,
@@ -197,7 +233,8 @@ impl Studio {
     }
 
     pub async fn fork(&self, source: &str, name: &str, answer: Option<u64>) -> ApiResult<String> {
-        if self.lookup(source).await?.0.status != "done" {
+        let (parent, _, _) = self.lookup(source).await?;
+        if parent.status != "done" {
             return Err(Error(
                 StatusCode::CONFLICT,
                 "仅已成功完成的会话可以创建分支",
@@ -209,8 +246,8 @@ impl Studio {
             .map_err(|_| Error(StatusCode::TOO_MANY_REQUESTS, "请等待活动会话结束"))?;
         let id = crate::random_hex::<16>()?;
         let dest = self.path(&id)?;
-        let state = self
-            .app
+        let binding = self.office.bind(&id, &parent.binding).await?;
+        let state = self.apps["default"]
             .fork(self.path(source)?, &dest, source, name, answer)
             .await
             .map_err(|e| {
@@ -218,7 +255,13 @@ impl Studio {
                 Error(StatusCode::CONFLICT, "无法从这次回答创建分支，请刷新后重试")
             })?;
         let branch = Journal::reader(&dest)?.branch().await?;
-        let summary = row(id.clone(), &state, seconds(SystemTime::now()), branch)?;
+        let summary = row(
+            id.clone(),
+            &state,
+            seconds(SystemTime::now()),
+            branch,
+            binding,
+        )?;
         self.entries.lock().await.insert(
             id.clone(),
             Entry {
@@ -233,7 +276,12 @@ impl Studio {
 
     // Reserve capacity before mounting an MCP server or modifying a checkpoint.
     // The SDK holds a per-file writer lock, including during follow-up.
-    pub async fn start<F, Fut>(self: &Arc<Self>, id: String, open: F) -> ApiResult<()>
+    pub async fn start<F, Fut>(
+        self: &Arc<Self>,
+        id: String,
+        selection: Option<(String, String)>,
+        open: F,
+    ) -> ApiResult<()>
     where
         F: FnOnce(Application, PathBuf) -> Fut,
         Fut: Future<Output = Result<Session>>,
@@ -245,23 +293,55 @@ impl Studio {
                 "已有 8 个活动会话，请等待其中一个结束",
             )
         })?;
-        if self
-            .entries
-            .lock()
-            .await
-            .get(&id)
-            .is_some_and(|e| e.active.is_some())
-        {
-            return Err(Error(StatusCode::CONFLICT, "会话已在运行"));
+        let existing = self.entries.lock().await.get(&id).map(Entry::summary);
+        let (workspace, provider) = match (&existing, selection) {
+            (Some(row), None) if matches!(row.status, "done" | "offline") => {
+                (row.binding.workspace.clone(), row.binding.provider.clone())
+            }
+            (None, Some(choice)) => choice,
+            _ => return Err(Error(StatusCode::CONFLICT, "会话已在运行或已关闭")),
+        };
+        if self.setup && provider == "default" {
+            return Err(Error(
+                StatusCode::BAD_REQUEST,
+                "请先在模型设置中添加并选择模型",
+            ));
         }
-        let session = open(self.app.clone(), path).await.map_err(|e| {
-            eprintln!("session {id}: {e}");
+        let base = self.apps.get(&workspace).ok_or(Error(
+            StatusCode::BAD_REQUEST,
+            "找不到工作区，请检查启动参数 --workspace",
+        ))?;
+        let app = self.providers.apply(base, Some(&provider))?;
+        if self.session_tools && !app.config().model.tools {
+            return Err(Error(
+                StatusCode::BAD_REQUEST,
+                "启用跨会话工具需要支持工具调用的模型",
+            ));
+        }
+        let expected = Binding::new(&app, workspace, provider)?;
+        let binding = self.office.bind(&id, &expected).await?;
+        if binding != expected {
+            return Err(Error(
+                StatusCode::CONFLICT,
+                "会话绑定的模型或工作目录已变化，请用原配置启动或新建会话",
+            ));
+        }
+        let grants = app.config().allow.clone();
+        let session = open(app, path).await.map_err(|e| {
+            eprintln!("session {id}: {e:#}");
             let hint = match e.to_string().as_str() {
                 "step budget exhausted" | "agent token budget exhausted" => {
                     "会话预算已用完，请新建会话"
                 }
                 "previous answer unavailable in history budget" => {
                     "历史预算无法容纳上一轮回答，请新建会话"
+                }
+                _ if e.chain().any(|c| {
+                    c.downcast_ref::<std::io::Error>()
+                        .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                }) =>
+                {
+                    "找不到配置引用的文件、技能或程序，请在终端核对具体路径"
                 }
                 _ => "无法启动会话，请检查终端中的配置或锁错误",
             };
@@ -270,19 +350,18 @@ impl Studio {
         let handle = session
             .handle()
             .ok_or(Error(StatusCode::CONFLICT, "会话已经结束"))?;
-        let branch = self
-            .entries
-            .lock()
-            .await
-            .get(&id)
-            .and_then(|entry| entry.summary.branch.clone());
+        let branch = existing.and_then(|entry| entry.branch);
         let summary = row(
             id.clone(),
             session.snapshot(),
             seconds(SystemTime::now()),
             branch,
+            binding,
         )?;
         let (owner, feed) = stream::attach(&session)?;
+        if self.session_tools {
+            office::attach(&session, &owner, &self.office, &id, &grants)?;
+        }
         self.entries.lock().await.insert(
             id.clone(),
             Entry {

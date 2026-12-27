@@ -3,9 +3,12 @@
 mod api;
 mod assets;
 mod demo;
+mod launch;
+mod office;
+mod providers;
 mod sessions;
 mod stream;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -15,7 +18,7 @@ use axum::{
     routing::{get, post},
 };
 use sessions::Studio;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 
 struct Access {
@@ -62,6 +65,8 @@ fn routes(studio: Arc<Studio>, access: Access) -> Router {
         .route("/api/sessions/{id}/stream", get(stream::events))
         .route("/api/sessions/{id}/tools", get(api::tools))
         .route("/api/sessions/{id}/fork", post(api::fork))
+        .merge(providers::routes())
+        .merge(office::routes())
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(Arc::new(access), guard))
         .with_state(studio)
@@ -81,52 +86,13 @@ fn random_hex<const N: usize>() -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let usage = "x-studio --demo | x-studio (PROFILE | --deepseek) [DIRECTORY] [PORT]";
     if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
-        println!("{usage}");
+        println!("{}", launch::USAGE);
         return Ok(());
     }
-    ensure!((1..=3).contains(&args.len()), "{usage}");
-    let dir = args
-        .get(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(".runs/studio"));
-    let port: u16 = args
-        .get(2)
-        .map(|s| s.parse())
-        .transpose()
-        .context("invalid port")?
-        .unwrap_or(0);
-    let mut demo = None;
-    let (config, dir) = match args[0].as_str() {
-        "--demo" => {
-            ensure!(args.len() == 1, "{usage}");
-            let (temp, config) = demo::Demo::open().await?;
-            let dir = temp.0.clone();
-            demo = Some(temp);
-            eprintln!("临时团队演示，正常退出时删除本次数据。");
-            (config, dir)
-        }
-        "--deepseek" => {
-            let mut config: x_app::Config =
-                serde_json::from_str(include_str!("../../../profiles/deepseek.json"))?;
-            config.options.stream = true;
-            (config, dir)
-        }
-        path => (serde_json::from_slice(&std::fs::read(path)?)?, dir),
-    };
-    let model = config.model.model.clone();
-    let mut app = x_app::Application::new(config)?;
-    if demo.is_some() {
-        app = app.with_keys(String::new(), String::new());
-    } else if args[0] == "--deepseek" {
-        let key = std::env::var("DEEPSEEK_API_KEY")
-            .or_else(|_| std::env::var("X_KERNEL_API_KEY"))
-            .context("set DEEPSEEK_API_KEY")?;
-        ensure!(!key.trim().is_empty(), "empty DEEPSEEK_API_KEY");
-        app = app.with_keys(key, String::new());
-    }
-    let studio = Studio::open(app, model, dir).await?;
+    let launch = launch::Launch::parse(args).await?;
+    let studio = Studio::open(launch.apps, launch.dir, launch.setup, launch.session_tools).await?;
+    let port = launch.port;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let host = listener.local_addr()?.to_string();
     let token = random_hex::<32>()?;
