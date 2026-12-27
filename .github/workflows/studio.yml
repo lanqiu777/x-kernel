@@ -1,0 +1,52 @@
+name: Studio packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'crates/**'
+      - 'profiles/**'
+      - 'docs/wiki/**'
+      - 'Cargo.*'
+      - 'scripts/*studio*'
+      - '.github/workflows/studio.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    name: Build and verify ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS-Apple-Silicon, os: macos-15, cpu: arm64 }
+          - { name: macOS-Intel, os: macos-15-intel, cpu: x86_64 }
+          - { name: Linux-x64, os: ubuntu-24.04, cpu: x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10.34.10
+      - run: rustup toolchain install stable --profile minimal
+      - name: Rebuild UI and test extracted archive
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          NO_PROXY: 127.0.0.1,localhost
+        run: |
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          python3 scripts/package_studio.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: x-kernel-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

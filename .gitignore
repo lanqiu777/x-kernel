@@ -5,3 +5,4 @@
 __pycache__/
 
 /crates/studio/frontend/node_modules/
+/dist/
