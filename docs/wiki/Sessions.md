@@ -74,6 +74,19 @@ dir=$(mktemp -d .runs/sdk.XXXXXXXX) &&
 - 丢弃所有控制句柄后，没有可派发任务的团队可以返回。保留一个句柄就能让等待人工输入的团队保持在线。暂停只影响后续派发，取消也无法撤销已经提交的外部操作。
 - `Session::run` 成功返回表示拿到了调度结果。应用需要另外检查根状态，区分完成、失败、取消和等待输入。
 
+## 从一条已完成的回答创建分支
+
+[Application::fork](../../crates/app/src/journal/branching.rs) 使用独立的源和目标写锁。调用方传入两个检查点路径、源的公开 ID、分支名和可选的回答序号。创建分支本身不启动插件、不发请求。之后在目标路径上调用 follow_up 即可沿分支继续。
+
+```rust,ignore
+let points = Journal::reader(source)?.fork_points().await?;
+let answer = *points.first().expect("completed session");
+let copy = app.fork(source, destination, "parent-id", "备选方案", Some(answer)).await?;
+let state = app.follow_up(destination, "换个方向").await?.run().await?;
+```
+
+回答序号从 1 开始，与内部调度回合号分开。追问事务先保存前一条回答对应的完整快照和事件、工具记录上界。分支只向新库复制指定边界内的数据，保留当时的用量和预算。旧版本没有历史快照的回答不提供分支按钮。发布新文件需要目录所在文件系统支持硬链接。这个过程不复制外部服务状态，也不回滚工具副作用。
+
 ## 追问时哪些状态会留下
 
 只有全部成员已结束、根成功、没有未结派发且保留可用历史时，追问才会重新激活根。原任务仍保留，新问题进入根邮箱。成员记录、累计步骤、每个实例的用量与回合号继续保留。切换模型来源、没有足够历史预算或步骤用尽时，应另开会话。

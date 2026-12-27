@@ -6,7 +6,20 @@
 
 Studio 使用 React 19、TypeScript、TanStack Query 和 Vite。已编译的网页和九章 Wiki 随 Rust 一起发布。启动后可从侧栏进入「开发者 Wiki」。[修改前端时使用 pnpm](docs/wiki/Studio.md)。
 
-## 先体验一次对话
+## 下载可执行文件
+
+打开 [Studio packages](https://github.com/lanqiu777/x-kernel/actions/workflows/studio.yml)，选择成功的构建，在 Artifacts 区域下载对应平台的压缩包。Mac 终端运行 `uname -m`，`arm64` 选择 Apple Silicon，`x86_64` 选择 Intel。解开外层 ZIP 后，核对 SHA-256 再解开 tar.gz。
+
+```sh
+shasum -a 256 -c *.sha256
+tar -xzf x-kernel-*.tar.gz
+cd x-kernel-*/
+./x-studio --demo
+```
+
+打开终端打印的完整链接，发送一条任务。内置演示使用模拟模型、真实团队和两次只读文件调用，可以直接试用流式预览、Agent 拓扑、工具时间线和从历史回答分支。演示在正常退出时清理本次临时目录。无需安装 Node、Python、Rust 或另起模型服务。macOS 包未做 Apple 公证。在线模式见 [Studio 使用指南](docs/wiki/Studio.md)，原生文档见 [GitHub Wiki](https://github.com/lanqiu777/x-kernel/wiki)。
+
+## 从源码体验一次对话
 
 已安装 Rust stable、C 编译器和 Python 3.10+ 时，在仓库根目录运行以下命令，打开终端打印的完整本机链接。
 

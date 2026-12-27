@@ -1,5 +1,7 @@
 """Optional browser regression test. Run after building x-studio."""
 import os
+import signal
+import subprocess
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -80,6 +82,45 @@ def main():
         page.locator(".history").first.click()
         expect(page.locator(".assistant")).to_have_count(2)
         assert not errors, errors
+        with subprocess.Popen(["target/debug/x-studio", "--demo"], stdout=subprocess.PIPE, text=True) as demo:
+            try:
+                page.set_viewport_size({"width": 1200, "height": 780})
+                page.goto(demo.stdout.readline().strip())
+                expect(page.get_by_text("本地服务已连接")).to_be_visible()
+                field.fill("团队发布演练")
+                button("发送").click()
+                expect(page.locator(".preview")).to_be_visible()
+                expect(page.locator(".assistant")).to_have_count(1)
+                expect(page.locator(".preview")).to_have_count(0)
+                button("Agent 成员").click()
+                expect(page.locator(".agent-node")).to_have_count(3)
+                capture("topology")
+                button("折叠成员").click()
+                expect(page.locator(".agent-node")).to_have_count(1)
+                button("展开成员").click()
+                button("查看调用").nth(1).click()
+                expect(page.locator(".tool-call")).to_have_count(1)
+                expect(page.locator(".tool-call")).to_contain_text("workspace_read")
+                page.keyboard.press("Escape")
+                button("工具调用").click()
+                expect(page.locator(".tool-call")).to_have_count(3)
+                capture("tools")
+                page.keyboard.press("Escape")
+                field.fill("第二轮只留在原会话")
+                button("发送").click()
+                expect(page.locator(".assistant")).to_have_count(2)
+                button("从回答 1 创建分支").click()
+                page.get_by_label("分支名称").fill("独立方案")
+                page.get_by_role("dialog").get_by_role("button", name="创建分支").click()
+                expect(page.locator(".top strong")).to_have_text("独立方案")
+                expect(page.locator(".assistant")).to_have_count(1)
+                capture("branch")
+                button("返回原会话").click()
+                expect(page.locator(".assistant")).to_have_count(2)
+                assert not errors, errors
+            finally:
+                demo.send_signal(signal.SIGINT)
+                demo.wait(timeout=18)
         browser.close()
         print("Studio browser OK: navigation, drafts, follow-up, panels, Wiki, theme, mobile")
 

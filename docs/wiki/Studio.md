@@ -4,7 +4,18 @@
 
 Studio 是一个本机单用户网页。前端采用 React 19、TypeScript、TanStack Query 和 Vite，依赖由 pnpm 管理。Rust 可执行文件内嵌编译好的页面和开发文档。运行时无需 Node.js 或单独的前端开发服务器。
 
-## 第一次在 Mac 上运行
+## 直接测试构建产物
+
+在 [Studio packages](https://github.com/lanqiu777/x-kernel/actions/workflows/studio.yml) 的成功运行中，按平台下载 macOS Apple Silicon、macOS Intel 或 Linux x64 包。解开外层 ZIP，在解压目录执行 `shasum -a 256 -c *.sha256`，校验通过后解开 tar.gz。Mac 上可以用 `uname -m` 确认 CPU。产物没有 Apple 开发者签名或公证。进入内层目录，运行 `./x-studio --demo`，再用浏览器打开终端中的完整链接。
+
+1. **实时预览**。发送一条任务。模拟模型按固定流程演练发布，根 Agent 生成文字时，临时预览会持续增长。最后只展示调度器确认的回答。任意问题都会运行同一演练。
+2. **Agent 拓扑**。点右上角的 Agent，展开根节点的两名工作成员。支持按角色和编号搜索。成员仍在活动时可以选作消息接收者。
+3. **工具时间线**。点击某个成员的「查看调用」或独立的工具入口。演示会记录一次 delegate 提交和两次真实 workspace_read 调用。筛选成员、名称和状态，查看开始时间、耗时和并发关系。团队动作的「已提交」表示驱动交给了调度器，实际完成状态以成员为准。
+4. **会话分支**。再发一句话，完成后在第一条回答下点击「从这里分支」，给新分支命名。它只包含第一轮。独立追问后，点「返回原会话」对比两边记录。分支不会撤销已经发生的外部操作。
+
+`--demo` 不读取模型密钥，正常退出会删除临时会话。要持久使用真实模型，可设置 `DEEPSEEK_API_KEY` 后执行 `./x-studio --deepseek`。这个内置快捷方式请求流式回复，调用可能计费。团队能力需另行配置。通用入口仍接受可信的配置文件。
+
+## 从源码启动单成员回显演示
 
 从仓库根目录执行。需要 Rust stable、C 编译器和 Python 3.10+。首次编译需要下载依赖。
 
@@ -53,7 +64,7 @@ cargo run --locked -p x-studio -- profiles/chat.json .runs/studio-local
 | 待恢复 | 恢复 | 显式重建运行时。如果外部调用结果未知，会停止并提示核对 |
 | 失败、已取消 | 查看记录或新建 | 保留原会话，不在后台重试 |
 
-界面轮询会话状态，显示已提交的回答。即使用流式模型配置，页面也不会逐字展示增量。新建会话只切换编辑区，旧任务仍可在后台执行。
+页面通过带 Bearer 请求头的 fetch 订阅 SSE 流，预览根成员的公开文本增量。非流式模型只能在响应结束时提供正文。状态与调用记录另行刷新，预览断线时自动重连，不重发任务。新建会话只切换编辑区，旧任务仍可在后台执行。
 
 ## 从一次点击读到后台代码
 
@@ -64,9 +75,18 @@ cargo run --locked -p x-studio -- profiles/chat.json .runs/studio-local
 | `POST /api/sessions` | 发送 `{"text":"任务"}` 得到随机 ID | [create](../../crates/studio/src/api.rs) 调用 `Application::session` |
 | `GET /api/sessions/{id}` | 消息、成员、累计用量和经过筛选的错误提示 | `detail` 读取 Journal，成员仅暴露 AgentInfo |
 | `POST /api/sessions/{id}` | 例如 `{"action":"send","agent":1,"text":"补充说明"}` | `control` 按状态选择在线控制、追问或恢复。其他动作有 `pause`、`resume`、`cancel`、`restore` |
+| `GET /api/sessions/{id}/stream` | reset、append、end 帧 | [预览服务](../../crates/studio/src/stream.rs) 只保留当前根模型轮次的前 128 KiB，长回答最终以数据库为准 |
+| `GET /api/sessions/{id}/tools` | 按调用顺序展示名称、成员、状态和毫秒时间 | [Journal::timeline](../../crates/app/src/journal/timeline.rs) 不返回输入、输出、原始异常 |
+| `POST /api/sessions/{id}/fork` | `{"name":"备选方案","answer":1}` 返回新 ID | 只接受完成会话中 fork_points 提供的回答序号，省略序号取最新 |
 | `GET /api/sessions/{id}/trace` | 运行事件数组 | `trace` 读取事件，不返回模型请求正文 |
 
 [请求层](../../crates/studio/frontend/src/api.ts) 用查询类型和会话 ID 区分缓存，切换会话时取消旧的读取请求。修改状态的请求关闭自动重试，以免重复投递。服务启动时由 [Studio::open](../../crates/studio/src/sessions.rs) 独占目录，载入摘要，不自动发起模型请求。`Studio::start` 先取得运行名额，准备 Session 后保留控制句柄，后台执行，退出时回收句柄和名额。最多同时运行 8 个会话，单个会话内部的并发由配置决定。
+
+## Rust 如何嵌入前端
+
+[Vite 配置](../../crates/studio/frontend/vite.config.ts) 输出到 web 目录。[build.rs](../../crates/studio/build.rs) 在 Cargo 编译时递归收集允许的文件类型，生成静态路径表和 `include_bytes!` 表达式。请求经 [assets::serve](../../crates/studio/src/assets.rs) 精确匹配，不会从运行目录寻找页面或打开任意文件。Wiki 仍使用 `include_str!` 编入同一程序。
+
+在仓库根目录执行 `python3 scripts/package_studio.py` 可复现 [Actions 构建](../../.github/workflows/studio.yml)。需要 Node 24、pnpm、Python 和 Rust 工具链。脚本检查前端构建一致性、编译 release、解压后在空目录执行 [独立验收](../../scripts/accept_studio.py)，通过后生成 dist 下的平台包和校验文件。已有 Rust 依赖缓存时，`--offline` 可直接使用仓库中已编译的页面。
 
 ## 修改前端
 
