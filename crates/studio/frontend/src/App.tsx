@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Wrench, Activity, Moon, Network, PanelLeft, Sun, ChevronRight } from 'lucide-react'
-import { useStudio } from './api'
+import { Wrench, Activity, Users, Moon, Network, PanelLeft, Sun, ChevronRight } from 'lucide-react'
+import { useCatalog, useStudio } from './api'
 import { Manual } from './Article'
+import { Bindings } from './Bindings'
+import { Providers } from './Providers'
+import { Cooperation } from './Cooperation'
 import { Composer } from './Composer'
 import { Conversation } from './Conversation'
 import { labels, recipients, type Command } from './domain'
@@ -32,22 +35,35 @@ export function App() {
   const [id, select] = useState(lastSession)
   const [nav, setNav] = useState(!compact.matches)
   const [narrow, setNarrow] = useState(compact.matches)
-  const [panel, show] = useState<Panel | 'wiki' | null>(null)
+  const [panel, show] = useState<Panel | 'wiki' | 'providers' | 'cooperation' | null>(null)
   const [target, setTarget] = useState(1)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const input = useRef<HTMLTextAreaElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const [point, setPoint] = useState<number | null>(null)
+  const [binding, bind] = useState({ provider: 'default', workspace: 'default' })
+  const catalog = useCatalog()
   const { list, detail, trace, tools, fork, mutation } = useStudio(
     id,
     panel === 'trace',
     panel === 'tools',
+    binding,
   )
   const current = detail.data
   const busy = mutation.isPending || fork.isPending
   const online = list.isSuccess
   const failure = mutation.error || list.error || detail.error
-  const model = list.data?.model || '本地服务'
+  const providers = catalog.data?.providers || []
+  const setup = Boolean(list.data?.setup)
+  const baseModel = list.data?.model || '本地服务'
+  const selected = current?.provider ?? binding.provider
+  const config = providers.find((p) => p.id === selected)
+  const model = current?.model || config?.model.model || baseModel
+  const needsConfig = selected === 'default' ? setup : !config?.ready
+  const settings = () => {
+    if (narrow) setNav(false)
+    show('providers')
+  }
   const available = recipients(current)
   const recipient = available.find((a) => a.id === target)?.id ?? available[0]?.id ?? 1
   const draftKey = id + '/' + recipient
@@ -121,6 +137,7 @@ export function App() {
       busy={busy}
       online={online}
       close={() => setNav(false)}
+      settings={settings}
       manual={() => {
         if (narrow) setNav(false)
         show('wiki')
@@ -133,7 +150,19 @@ export function App() {
       detail={current}
       text={drafts[draftKey] || ''}
       edit={edit}
-      disabled={!online || busy || detail.isError}
+      disabled={!online || busy || detail.isError || needsConfig}
+      binding={
+        <Bindings
+          value={binding}
+          change={bind}
+          model={baseModel}
+          setup={setup}
+          disabled={busy}
+          settings={settings}
+          providers={providers}
+          workspaces={list.data?.workspaces || ['default']}
+        />
+      }
       pending={busy}
       model={model}
       target={target}
@@ -162,13 +191,20 @@ export function App() {
           >
             <PanelLeft />
           </button>
-          <span className="crumb">工作区</span>
+          <span className="crumb">
+            {current?.workspace && current.workspace !== 'default' ? current.workspace : '工作区'}
+          </span>
           <ChevronRight className="crumb" />
           <strong>{id ? current?.title || '读取会话' : '新会话'}</strong>
           {current && <span className="status">{labels[current.status]}</span>}
           <div className="grow" />
           {current && (
             <>
+              <button aria-label="会话协作" title="会话协作" onClick={() => show('cooperation')}>
+                <Users />
+                <span>协作</span>
+                {!!current.pending && <b className="unread">{current.pending}</b>}
+              </button>
               <button aria-label="Agent 成员" onClick={() => show('agents')}>
                 <Network /> <span>Agent {current.agents.length}</span>
               </button>
@@ -206,17 +242,28 @@ export function App() {
             </button>
           </div>
         )}
+        {current && needsConfig && (
+          <div className="warning">
+            当前模型配置不可用。<button onClick={settings}>检查配置</button>
+          </div>
+        )}
         {!id ? (
           <div className="landing">
             <section className="welcome">
               <Emblem />
               <h1>今天想完成什么？</h1>
               <p>
-                {model === '团队演示'
-                  ? '本地模拟模型 · 发送任一任务，体验双成员发布演练。'
-                  : model === '本地演示'
-                    ? '当前为本地回显演示，退出后会清除会话。'
-                    : '描述你的任务，或从下方的示例开始。'}
+                {needsConfig ? (
+                  <button className="configure" onClick={settings}>
+                    {config ? '解锁模型配置' : '先配置模型，再开始会话'}
+                  </button>
+                ) : model === '团队演示' ? (
+                  '本地模拟模型 · 发送任一任务，体验双成员发布演练。'
+                ) : model === '本地演示' ? (
+                  '当前为本地回显演示，退出后会清除会话。'
+                ) : (
+                  '描述你的任务，或从下方的示例开始。'
+                )}
               </p>
               {composer}
               <Starters
@@ -276,7 +323,30 @@ export function App() {
           />
         </Modal>
       )}
-      {panel === 'wiki' ? (
+      {panel === 'providers' ? (
+        <Modal name="模型设置" close={close}>
+          <Providers
+            initial={selected}
+            close={close}
+            select={(provider) => bind((old) => ({ ...old, provider }))}
+          />
+        </Modal>
+      ) : panel === 'cooperation' ? (
+        current && (
+          <Modal name="会话协作" close={close}>
+            <Cooperation
+              current={current}
+              items={list.data?.sessions || []}
+              exchange={Boolean(list.data?.session_tools)}
+              close={close}
+              choose={(next) => {
+                close()
+                choose(next)
+              }}
+            />
+          </Modal>
+        )
+      ) : panel === 'wiki' ? (
         <Modal name="开发者 Wiki" close={close}>
           <Manual close={close} />
         </Modal>

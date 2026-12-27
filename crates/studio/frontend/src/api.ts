@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Command, Detail, Page, Summary, ToolSpan, Trace } from './domain'
+import type { Binding, Command, Detail, Page, Summary, ToolSpan, Trace } from './domain'
 
 function credentials() {
   const value = new URLSearchParams(location.hash.slice(1)).get('token')
@@ -13,7 +13,7 @@ function credentials() {
 }
 const token = credentials()
 
-async function request<T>(path: string, signal?: AbortSignal, body?: object): Promise<T> {
+export async function request<T>(path: string, signal?: AbortSignal, body?: object): Promise<T> {
   if (!token) throw Error('请从终端打开带有临时令牌的完整链接。')
   const headers = new Headers({ Authorization: 'Bearer ' + token })
   if (body) headers.set('Content-Type', 'application/json')
@@ -43,13 +43,20 @@ export function openStream(id: string, signal: AbortSignal) {
   })
 }
 
-export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean) {
+export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean, binding: Binding) {
   const client = useQueryClient()
   const path = 'sessions/' + encodeURIComponent(id)
   const list = useQuery({
     queryKey: ['sessions'],
     refetchInterval: 5000,
-    queryFn: ({ signal }) => request<{ model: string; sessions: Summary[] }>('sessions', signal),
+    queryFn: ({ signal }) =>
+      request<{
+        model: string
+        sessions: Summary[]
+        workspaces: string[]
+        setup?: boolean
+        session_tools?: boolean
+      }>('sessions', signal),
   })
   const detail = useQuery({
     queryKey: ['session', id],
@@ -79,7 +86,7 @@ export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean) {
   const mutation = useMutation({
     mutationFn: (cmd: Command) => {
       if (!id && cmd.action !== 'send') throw Error('请先选择会话。')
-      const body = !id && cmd.action === 'send' ? { text: cmd.text } : cmd
+      const body = !id && cmd.action === 'send' ? { text: cmd.text, ...binding } : cmd
       return request<{ id: string }>(id ? path : 'sessions', undefined, body)
     },
     onSuccess: ({ id }) => {
@@ -96,5 +103,12 @@ export function useManual() {
     queryKey: ['manual'],
     staleTime: Infinity,
     queryFn: ({ signal }) => request<Page[]>('manual', signal),
+  })
+}
+
+export function useCatalog() {
+  return useQuery({
+    queryKey: ['providers'],
+    queryFn: ({ signal }) => request<import('./providers').Catalog>('providers', signal),
   })
 }

@@ -1,8 +1,9 @@
 import { ArrowUp, Box, CircleStop, Pause, Play, RotateCcw } from 'lucide-react'
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, type ReactNode, type RefObject } from 'react'
 import { labels, recipients, type Command, type Detail } from './domain'
 
 type Props = {
+  binding: ReactNode
   model: string
   detail?: Detail
   target: number
@@ -17,6 +18,7 @@ type Props = {
 }
 export function Composer({
   model,
+  binding,
   detail,
   target,
   setTarget,
@@ -112,10 +114,14 @@ export function Composer({
             }}
           />
           <div className="tools">
-            <span title={model}>
-              <Box />
-              {model}
-            </span>
+            {detail ? (
+              <span title={model}>
+                <Box />
+                {model}
+              </span>
+            ) : (
+              binding
+            )}
             <small>Shift + Enter 换行</small>
             <button type="submit" disabled={disabled || !text.trim()} aria-label="发送">
               <ArrowUp />

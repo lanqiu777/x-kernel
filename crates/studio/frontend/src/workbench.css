@@ -1,0 +1,437 @@
+.picker,
+.bindings,
+.bindings label,
+.credentials span,
+.credential-actions,
+.review-actions,
+.feedback,
+.mail-heading,
+.linked,
+.linked small,
+:is(.cooperation, .preferences) header strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.picker {
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+  background: var(--hover);
+  margin-top: 10px;
+}
+.picker button {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 6px;
+  white-space: nowrap;
+}
+.picker button[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 540;
+  background: var(--card);
+  box-shadow: 0 1px 3px var(--shadow);
+  border-radius: 8px;
+}
+.unread {
+  color: white;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 550;
+  background: #6747e8;
+  min-width: 17px;
+  padding: 0 5px;
+}
+.session-tree,
+.session-tree ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.session-tree ol {
+  border-left: 1px solid var(--border);
+  margin-left: 13px;
+  padding-left: 4px;
+}
+.session-tree li {
+  min-width: 110px;
+}
+.sidebar nav h3 {
+  margin-top: 10px;
+}
+.configure {
+  background: var(--soft);
+  color: var(--accent);
+}
+.welcome {
+  min-width: 0;
+}
+.bindings {
+  margin-right: auto;
+  min-width: 0;
+}
+.bindings label {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: 5px 6px 5px 10px;
+  border-radius: 9px;
+  min-width: 0;
+}
+.bindings label:focus-within {
+  border-color: var(--accent);
+}
+.bindings label svg {
+  width: 16px;
+}
+.bindings select {
+  max-width: 190px;
+  text-overflow: ellipsis;
+  outline: none;
+}
+.tools .bindings button {
+  background: none;
+  color: var(--muted);
+  padding: 4px;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+}
+.tools .bindings button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.tools .bindings button svg {
+  width: 17px;
+}
+.tools small {
+  white-space: nowrap;
+}
+.top span.crumb {
+  max-width: 110px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+dialog:has(.preferences, .cooperation) {
+  border-radius: 18px;
+}
+.preferences,
+.cooperation {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 94vw);
+  height: min(790px, 92dvh);
+}
+:is(.preferences, .cooperation) header {
+  padding: 0 20px 0 24px;
+  height: 60px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+}
+:is(.preferences, .cooperation) header strong svg {
+  color: var(--accent);
+}
+.settings-body {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+}
+.settings-body nav {
+  width: 230px;
+  padding: 16px 12px;
+  flex: none;
+  overflow: auto;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+.settings-body nav button {
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 11px 12px;
+  margin-bottom: 4px;
+  gap: 12px;
+}
+.settings-body nav span,
+.settings-body nav small,
+.linked button,
+.mail-heading button {
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.settings-body nav button[aria-current='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+.settings-body nav button:first-child {
+  font-weight: 550;
+}
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+.settings-fields,
+.collaboration-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  gap: 16px;
+  padding: 20px 26px;
+}
+.settings-fields > *,
+.collaboration-page > * {
+  flex-shrink: 0;
+}
+.settings-fields .between {
+  min-height: 38px;
+}
+.settings-fields .between button,
+.credential-actions button {
+  font-size: 13px;
+  color: var(--accent);
+  background: var(--haze);
+}
+.provider-fields {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  display: grid;
+  gap: 13px;
+}
+.field-grid {
+  display: grid;
+  gap: 12px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:is(.settings-fields, .collaboration-page) label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 520;
+}
+:is(.settings-fields, .collaboration-page) :is(input:not([type='checkbox']), select, textarea) {
+  border: 1px solid var(--border);
+  width: 100%;
+  border-radius: 9px;
+  padding: 9px 10px;
+  background: var(--card);
+  font-size: 14px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.provider-fields:disabled :is(input, select) {
+  color: var(--muted);
+  cursor: default;
+}
+.provider-fields details {
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.provider-fields summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.provider-fields details[open] > *:not(summary) {
+  display: grid;
+  margin-top: 12px;
+}
+.feature-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 21px;
+}
+.feature-list label {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 400;
+}
+.feature-list input {
+  accent-color: var(--accent);
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+.credentials {
+  display: grid;
+  gap: 9px;
+}
+.credentials svg {
+  width: 16px;
+  color: var(--accent);
+}
+.credential-actions,
+.review-actions {
+  justify-content: flex-end;
+}
+.settings-panel footer {
+  border-top: 1px solid var(--line);
+  padding: 12px 26px 18px;
+}
+.settings-panel footer .between {
+  margin-top: 10px;
+}
+.feedback {
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--green);
+}
+.feedback[role='alert'] {
+  color: var(--red);
+}
+.cooperation {
+  width: min(525px, 94vw);
+  height: min(675px, 92dvh);
+}
+.cooperation h3 {
+  font-size: 14px;
+  margin-top: 7px;
+}
+.cooperation .picker {
+  margin: 0 22px 5px;
+}
+.cooperation-title {
+  display: grid;
+  padding: 18px 25px 14px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.cooperation > .feedback {
+  margin: 10px 24px 0;
+}
+.cooperation .picker svg {
+  width: 16px;
+}
+.collaboration-page > p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.8;
+}
+.linked button,
+.mail-heading button {
+  flex: 1;
+  color: var(--accent);
+  padding: 4px 6px;
+}
+.linked small,
+.mail-heading small {
+  flex: none;
+}
+.collaboration-page :is(.linked, .mail-entry) {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.collaboration-page textarea:focus-visible {
+  border-color: var(--accent);
+}
+.mail-heading svg {
+  color: var(--muted);
+}
+.mail-entry p {
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 10px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-actions {
+  margin-top: 10px;
+}
+@media (max-width: 1100px) {
+  .welcome .tools small {
+    display: none;
+  }
+  .top button span:not(.crumb) {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  dialog:has(.preferences, .cooperation) {
+    border-radius: 0;
+  }
+  .preferences,
+  .cooperation {
+    width: 100vw;
+    height: 100dvh;
+  }
+  .settings-body {
+    flex-direction: column;
+  }
+  .settings-body nav {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 12px;
+    border: none;
+  }
+  .settings-body nav button {
+    flex: none;
+    width: auto;
+    max-width: 180px;
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .settings-panel {
+    min-height: 0;
+  }
+  .settings-fields,
+  .collaboration-page {
+    padding: 14px 18px;
+  }
+  .settings-panel footer {
+    padding: 10px 18px max(12px, env(safe-area-inset-bottom));
+  }
+  .cooperation .picker {
+    margin: 0 12px;
+  }
+  .cooperation .picker button {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .bindings,
+  .bindings label {
+    gap: 4px;
+  }
+  .bindings label {
+    padding: 5px;
+  }
+  .bindings select {
+    max-width: 114px;
+  }
+  .tools {
+    gap: 7px;
+  }
+}
+@media (max-width: 450px) {
+  .bindings label svg {
+    display: none;
+  }
+  .field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cooperation .picker svg {
+    display: none;
+  }
+  .collaboration-page .between button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .sidebar footer div {
+    padding: 5px 12px;
+  }
+}

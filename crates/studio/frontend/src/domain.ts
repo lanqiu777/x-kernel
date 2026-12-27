@@ -21,7 +21,13 @@ export type ToolSpan = {
   started_ms: number
   finished_ms: number | null
 }
+export type Binding = { provider: string; workspace: string }
 export type Summary = {
+  lead?: string | null
+  workspace?: string
+  provider?: string
+  model?: string
+  pending?: number
   branch?: { name: string; parent: string; answer: number } | null
   id: string
   title: string
