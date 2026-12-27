@@ -36,6 +36,30 @@ impl Application {
         Self::new(serde_json::from_slice(&data)?)
     }
 
+    /// The validated settings, excluding both model credentials.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Change only the root model and its options. Never carry the original
+    /// root credential to a new endpoint. Explicit worker settings are retained.
+    pub fn with_model(
+        &self,
+        model: x_model::Profile,
+        options: x_model::Options,
+        key: String,
+    ) -> Result<Self> {
+        let mut config = (*self.config).clone();
+        config.model = model;
+        config.options = options;
+        config.plan()?;
+        Ok(Self {
+            config: Arc::new(config),
+            key: key.into(),
+            ..self.clone()
+        })
+    }
+
     /// Override the two independent credentials without mutating the environment.
     pub fn with_keys(mut self, root: String, worker: String) -> Self {
         self.key = root.into();
