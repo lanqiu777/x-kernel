@@ -16,6 +16,7 @@ use x_model::{Exchange, Model, Options, Request, Tool, Turn};
 use x_tools::Registry;
 
 pub struct StreamEvent {
+    pub turn: u64,
     pub agent: x_agent::Id,
     pub round: usize,
     pub update: x_model::Update,
@@ -136,6 +137,7 @@ impl ModelDriver {
                     model
                         .generate(&req, &mut |update| {
                             self.stream.emit(&StreamEvent {
+                                turn: agent.turns,
                                 agent: agent.id,
                                 round,
                                 update,

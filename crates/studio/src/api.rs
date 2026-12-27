@@ -108,6 +108,9 @@ pub async fn detail(State(s): App, Path(id): Path<String>) -> Reply {
         None
     };
     let mut result = serde_json::to_value(summary).expect("serializable summary");
+    if result["status"] == "done" {
+        result["fork_points"] = json!(db.fork_points().await?);
+    }
     result["messages"] = json!(db.conversation().await?);
     result["agents"] = json!(agents);
     result["tokens"] = json!(tokens);
@@ -199,4 +202,38 @@ pub async fn manual() -> Json<Value> {
         "Studio",
         "Maintenance",
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fork {
+    name: String,
+    answer: Option<u64>,
+}
+
+pub async fn fork(State(s): App, Path(id): Path<String>, input: Input<Fork>) -> Reply {
+    let Json(cmd) = input.map_err(|_| Error::invalid())?;
+    let name = cmd.name.trim();
+    if name.is_empty()
+        || name.chars().count() > 80
+        || name.contains(char::is_control)
+        || cmd.answer == Some(0)
+    {
+        return Err(Error::invalid());
+    }
+    let branch = s.fork(&id, name, cmd.answer).await?;
+    Ok(Json(json!({"id":branch})))
+}
+
+pub async fn tools(State(s): App, Path(id): Path<String>) -> Reply {
+    let (_, active, _) = s.lookup(&id).await?;
+    let mut spans = Journal::reader(&s.path(&id)?)?.timeline().await?;
+    if active.is_none() {
+        for span in &mut spans {
+            if span.status == "running" {
+                span.status = "interrupted".into();
+            }
+        }
+    }
+    Ok(Json(json!(spans)))
 }

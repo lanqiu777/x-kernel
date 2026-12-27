@@ -1,6 +1,7 @@
 //! Session discovery and control. SQLite owns history. This index keeps only
 //! small list entries and the control channels of currently running sessions.
 use crate::api::{ApiResult, Error};
+use crate::stream::{self, Feed};
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use serde::Serialize;
@@ -12,8 +13,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Mutex, Semaphore};
+use tokio_util::sync::CancellationToken;
 use x_agent::{Handle, Snapshot, Status};
-use x_app::{Application, Journal, Session};
+use x_app::{Application, Branch, Journal, Session};
 
 const CAPACITY: usize = 8;
 type Index = BTreeMap<String, Entry>;
@@ -24,6 +26,7 @@ pub struct Studio {
     entries: Mutex<Index>,
     slots: Arc<Semaphore>,
     _lock: fs::File,
+    pub shutdown: CancellationToken,
 }
 
 #[derive(Clone, Serialize)]
@@ -32,11 +35,13 @@ pub struct Summary {
     title: String,
     pub status: &'static str,
     updated: u64,
+    branch: Option<Branch>,
 }
 
 struct Entry {
     summary: Summary,
     active: Option<Handle>,
+    feed: Option<Feed>,
     failed: bool,
 }
 
@@ -82,11 +87,15 @@ fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn row(id: String, state: &Snapshot, updated: u64) -> Result<Summary> {
+fn row(id: String, state: &Snapshot, updated: u64, branch: Option<Branch>) -> Result<Summary> {
     let root = state.agents.get(&1).context("missing root")?;
     Ok(Summary {
         id,
-        title: root.task.chars().take(70).collect(),
+        title: branch
+            .as_ref()
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| root.task.chars().take(70).collect()),
+        branch,
         status: status(state, false),
         updated,
     })
@@ -126,8 +135,9 @@ impl Studio {
             let updated = seconds(item.metadata()?.modified()?);
             let path = dir.join(format!("{id}.json"));
             let result = async {
-                let state = Journal::reader(&path)?.load().await?;
-                row(id.into(), &state, updated)
+                let db = Journal::reader(&path)?;
+                let state = db.load().await?;
+                row(id.into(), &state, updated, db.branch().await?)
             }
             .await;
             match result {
@@ -137,6 +147,7 @@ impl Studio {
                         Entry {
                             summary,
                             active: None,
+                            feed: None,
                             failed: false,
                         },
                     );
@@ -151,6 +162,7 @@ impl Studio {
             dir,
             slots: Arc::new(Semaphore::new(CAPACITY)),
             _lock: lock,
+            shutdown: CancellationToken::new(),
         }))
     }
 
@@ -177,6 +189,46 @@ impl Studio {
         let entries = self.entries.lock().await;
         let entry = entries.get(id).ok_or_else(Error::missing)?;
         Ok((entry.summary(), entry.active.clone(), entry.failed))
+    }
+
+    pub async fn feed(&self, id: &str) -> ApiResult<Option<Feed>> {
+        let entries = self.entries.lock().await;
+        Ok(entries.get(id).ok_or_else(Error::missing)?.feed.clone())
+    }
+
+    pub async fn fork(&self, source: &str, name: &str, answer: Option<u64>) -> ApiResult<String> {
+        if self.lookup(source).await?.0.status != "done" {
+            return Err(Error(
+                StatusCode::CONFLICT,
+                "仅已成功完成的会话可以创建分支",
+            ));
+        }
+        let _permit = self
+            .slots
+            .try_acquire()
+            .map_err(|_| Error(StatusCode::TOO_MANY_REQUESTS, "请等待活动会话结束"))?;
+        let id = crate::random_hex::<16>()?;
+        let dest = self.path(&id)?;
+        let state = self
+            .app
+            .fork(self.path(source)?, &dest, source, name, answer)
+            .await
+            .map_err(|e| {
+                eprintln!("fork {source}: {e}");
+                Error(StatusCode::CONFLICT, "无法从这次回答创建分支，请刷新后重试")
+            })?;
+        let branch = Journal::reader(&dest)?.branch().await?;
+        let summary = row(id.clone(), &state, seconds(SystemTime::now()), branch)?;
+        self.entries.lock().await.insert(
+            id.clone(),
+            Entry {
+                summary,
+                active: None,
+                feed: None,
+                failed: false,
+            },
+        );
+        Ok(id)
     }
 
     // Reserve capacity before mounting an MCP server or modifying a checkpoint.
@@ -218,12 +270,25 @@ impl Studio {
         let handle = session
             .handle()
             .ok_or(Error(StatusCode::CONFLICT, "会话已经结束"))?;
-        let summary = row(id.clone(), session.snapshot(), seconds(SystemTime::now()))?;
+        let branch = self
+            .entries
+            .lock()
+            .await
+            .get(&id)
+            .and_then(|entry| entry.summary.branch.clone());
+        let summary = row(
+            id.clone(),
+            session.snapshot(),
+            seconds(SystemTime::now()),
+            branch,
+        )?;
+        let (owner, feed) = stream::attach(&session)?;
         self.entries.lock().await.insert(
             id.clone(),
             Entry {
                 summary,
                 active: Some(handle),
+                feed: Some(feed),
                 failed: false,
             },
         );
@@ -234,6 +299,7 @@ impl Studio {
             let mut entries = this.entries.lock().await;
             if let Some(entry) = entries.get_mut(&id) {
                 entry.active = None;
+                entry.feed = None;
                 entry.summary.updated = seconds(SystemTime::now());
                 match result {
                     Ok(Ok(state)) => entry.summary.status = status(&state, false),
@@ -246,6 +312,7 @@ impl Studio {
                     }
                 }
             }
+            drop(owner);
             drop(permit);
         });
         Ok(())

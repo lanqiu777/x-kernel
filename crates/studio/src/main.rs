@@ -4,6 +4,7 @@ mod api;
 mod assets;
 mod demo;
 mod sessions;
+mod stream;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -11,7 +12,7 @@ use axum::{
     http::{StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use sessions::Studio;
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -58,6 +59,9 @@ fn routes(studio: Arc<Studio>, access: Access) -> Router {
         .route("/api/sessions", get(api::list).post(api::create))
         .route("/api/sessions/{id}", get(api::detail).post(api::control))
         .route("/api/sessions/{id}/trace", get(api::trace))
+        .route("/api/sessions/{id}/stream", get(stream::events))
+        .route("/api/sessions/{id}/tools", get(api::tools))
+        .route("/api/sessions/{id}/fork", post(api::fork))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .layer(middleware::from_fn_with_state(Arc::new(access), guard))
         .with_state(studio)
@@ -132,9 +136,11 @@ async fn main() -> Result<()> {
     };
     println!("http://{host}/#token={token}");
     eprintln!("只在本机打开完整链接，请勿分享。按 Ctrl+C 停止。");
+    let stop = studio.shutdown.clone();
     axum::serve(listener, routes(studio.clone(), access))
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
+            stop.cancel();
         })
         .await?;
     tokio::time::timeout(Duration::from_secs(15), studio.stop())
