@@ -17,3 +17,6 @@ x-kernel.workspace = true
 x-model.workspace = true
 futures-util.workspace = true
 tokio-util.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+x-tools.workspace = true
+sha2 = "0.10"
