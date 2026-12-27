@@ -213,7 +213,7 @@ async fn shutdown<T>(mut kernel: Kernel, outcome: Result<T>) -> Result<T> {
     }
 }
 
-fn sidecar(path: &Path, suffix: &str) -> std::ffi::OsString {
+pub(crate) fn sidecar(path: &Path, suffix: &str) -> std::ffi::OsString {
     let mut file = path.as_os_str().to_owned();
     file.push(suffix);
     file

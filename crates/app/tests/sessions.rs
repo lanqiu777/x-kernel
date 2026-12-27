@@ -174,3 +174,152 @@ async fn closed_controls_do_not_keep_idle_sessions_alive_or_cross_contaminate() 
     assert_eq!(second.agents[&1].task, "two");
     Ok(())
 }
+
+#[tokio::test]
+async fn historical_branch_is_independent_and_contains_no_future_bytes() -> Result<()> {
+    let dir = Temp::new("branch")?;
+    let source = dir.0.join("source");
+    let fork = dir.0.join("fork");
+    let latest = dir.0.join("latest");
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let application = app(listener.local_addr()?.port())?;
+    let provider = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for answer in ["first", "private-future-answer", "alternate"] {
+            requests.push(serve(&listener, answer).await?);
+        }
+        Ok::<_, anyhow::Error>(requests)
+    });
+    let initial = application
+        .session(&source, "question")
+        .await?
+        .run()
+        .await?;
+    let events = Journal::reader(&source)?.trace().await?;
+    let next = application
+        .follow_up(&source, "private-future-input")
+        .await?;
+    assert!(
+        application
+            .fork(&source, &fork, "src", "locked", None)
+            .await
+            .is_err()
+    );
+    let second = next.run().await?;
+    let journal = Journal::reader(&source)?;
+    assert_eq!(journal.fork_points().await?, [1, 2]);
+    assert!(journal.branch().await?.is_none());
+    let original = std::fs::read(dir.0.join("source.sqlite"))?;
+
+    let copy = application
+        .fork(&source, &latest, "src", "recent", None)
+        .await?;
+    assert_eq!(serde_json::to_value(copy)?, serde_json::to_value(second)?);
+    assert_eq!(Journal::reader(&latest)?.fork_points().await?, [1, 2]);
+    assert_eq!(visible(&source).await?, visible(&latest).await?);
+    assert!(
+        application
+            .fork(&source, &latest, "src", "no overwrite", Some(1))
+            .await
+            .is_err()
+    );
+    assert_eq!(visible(&source).await?, visible(&latest).await?);
+
+    // Even non-public native exchanges must stop at the fork point.
+    let old = application
+        .fork(&latest, &fork, "latest", "另一条思路", Some(1))
+        .await?;
+    assert_eq!(serde_json::to_value(old)?, serde_json::to_value(initial)?);
+    assert!(application.resume(&fork).await?.handle().is_none());
+    assert_eq!(Journal::reader(&fork)?.trace().await?, events);
+    assert_eq!(Journal::reader(&fork)?.fork_points().await?, [1]);
+    assert_eq!(visible(&fork).await?.len(), 2);
+    for filename in ["fork", "fork.sqlite"] {
+        let raw = std::fs::read(dir.0.join(filename))?;
+        assert!(!String::from_utf8_lossy(&raw).contains("private-future"));
+    }
+    let alternate = application
+        .follow_up(&fork, "different")
+        .await?
+        .run()
+        .await?;
+    assert_eq!(
+        alternate.agents[&1].status,
+        Status::Done("alternate".into())
+    );
+    assert_eq!(alternate.agents[&1].memory["tokens"], 10);
+    let branch = Journal::reader(&fork)?
+        .branch()
+        .await?
+        .context("missing metadata")?;
+    assert_eq!(branch.parent, "latest");
+    assert_eq!(branch.name, "另一条思路");
+    assert_eq!(branch.answer, 1);
+    assert_eq!(Journal::reader(&fork)?.fork_points().await?, [1, 2]);
+    assert_eq!(std::fs::read(dir.0.join("source.sqlite"))?, original);
+    assert_eq!(visible(&source).await?, visible(&latest).await?);
+    let requests = timeout(Duration::from_secs(3), provider).await???;
+    assert_eq!(requests[2]["messages"][1]["content"], "first");
+    assert!(requests[2].to_string().contains("different"));
+    assert!(!requests[2].to_string().contains("private-future"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn branch_rejects_nonterminal_and_failed_sources_and_never_overwrites() -> Result<()> {
+    let dir = Temp::new("fork-errors")?;
+    let source = dir.0.join("src");
+    let fork = dir.0.join("dest");
+    let app = app(1)?;
+    let store = Durable {
+        snapshot: JsonFile(source.clone()),
+        journal: Journal::open(&source, true)?,
+    };
+    let mut state = Snapshot::new("question");
+    for status in [
+        Status::Ready,
+        Status::Cancelled,
+        Status::Failed("error".into()),
+    ] {
+        state.agents.get_mut(&1).context("missing root")?.status = status;
+        store.save(&state).await?;
+        assert!(store.journal.fork_points().await?.is_empty());
+        assert!(app.fork(&source, &fork, "src", "test", None).await.is_err());
+    }
+    state.agents.get_mut(&1).context("missing root")?.status = Status::Done("yes".into());
+    store.save(&state).await?;
+    drop(store);
+    for (name, answer) in [("", None), ("test", Some(0)), ("test", Some(2))] {
+        assert!(app.fork(&source, &fork, "src", name, answer).await.is_err());
+    }
+    assert!(!fork.exists());
+    assert!(!dir.0.join("dest.sqlite").exists());
+    std::fs::write(&fork, "keep")?;
+    assert!(app.fork(&source, &fork, "src", "test", None).await.is_err());
+    assert_eq!(std::fs::read_to_string(&fork)?, "keep");
+    std::fs::remove_file(&fork)?;
+    // Emulate a journal predating the branching tables.
+    let raw = rusqlite::Connection::open(dir.0.join("src.sqlite"))?;
+    raw.execute_batch("DROP TABLE branch; DROP TABLE fork_points;")?;
+    assert!(Journal::reader(&source)?.branch().await?.is_none());
+    assert_eq!(Journal::reader(&source)?.fork_points().await?, [1]);
+    app.fork(&source, &fork, "src", "legacy", None).await?;
+    assert_eq!(visible(&source).await?, visible(&fork).await?);
+
+    // Inject an incompatible schema after creating the source, failing mid-copy.
+    raw.execute_batch("ALTER TABLE events ADD COLUMN incompatible TEXT;")?;
+    let aborted = dir.0.join("aborted");
+    assert!(
+        app.fork(&source, &aborted, "src", "broken", None)
+            .await
+            .is_err()
+    );
+    assert!(!aborted.exists());
+    assert!(!dir.0.join("aborted.sqlite").exists());
+    assert!(
+        !std::fs::read_dir(&dir.0)?
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().ends_with(".fork"))
+    );
+    Ok(())
+}

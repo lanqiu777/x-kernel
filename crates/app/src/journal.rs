@@ -1,4 +1,7 @@
 //! Per-run SQLite sidecar. No DB lock is held across a model or tool call.
+mod branching;
+pub use branching::Branch;
+
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -100,6 +103,12 @@ impl Journal {
         CREATE TABLE IF NOT EXISTS events(
           seq INTEGER PRIMARY KEY, agent INTEGER, turn INTEGER,
           kind TEXT NOT NULL, at INTEGER DEFAULT(unixepoch()));
+        CREATE TABLE IF NOT EXISTS branch(
+          id INTEGER PRIMARY KEY CHECK(id=1), parent TEXT NOT NULL,
+          name TEXT NOT NULL, answer INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS fork_points(
+          answer INTEGER PRIMARY KEY, body TEXT NOT NULL,
+          event_seq INTEGER NOT NULL, span_id INTEGER NOT NULL);
         PRAGMA user_version=1;
         COMMIT;",
         )?;
@@ -354,6 +363,7 @@ impl Durable {
             .with(move |db| {
                 let tx = db.transaction()?;
                 if let Some((turn, body)) = archive {
+                    branching::archive(&tx)?;
                     tx.execute(
                         "INSERT INTO records VALUES(1,?,'public_reply','',?)",
                         params![turn, body],
