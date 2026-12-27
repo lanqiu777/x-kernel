@@ -1,0 +1,269 @@
+dialog .inspector {
+  --gutter: clamp(14px, 3vw, 24px);
+  width: min(535px, 100vw);
+}
+.inspector .stats {
+  padding: 10px var(--gutter);
+  font-size: 13px;
+}
+.inspector .records {
+  flex: 1;
+  padding-inline: var(--gutter);
+  overscroll-behavior: contain;
+}
+.inspect-filters {
+  display: flex;
+  gap: 8px;
+  padding: 14px var(--gutter);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.inspect-filters label,
+.inspect-filters select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  min-height: 36px;
+}
+.inspect-filters select {
+  max-width: 36%;
+}
+.inspect-filters label {
+  flex: 1;
+  min-width: 135px;
+}
+.inspect-filters input {
+  width: 100%;
+  color: var(--ink);
+  outline: none;
+  padding: 0;
+}
+.inspect-filters label:focus-within {
+  border-color: var(--accent);
+}
+.inspect-filters button,
+.inspect-note button {
+  color: var(--accent);
+  font-size: 13px;
+}
+.inspect-note {
+  margin: 50px auto;
+  text-align: center;
+  color: var(--muted);
+  padding: 0 12px;
+}
+.inspect-note svg {
+  width: 28px;
+  height: 28px;
+  margin-bottom: 8px;
+}
+.inspect-note p {
+  margin-bottom: 6px;
+}
+.inspector .tree-canvas {
+  background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 14px 14px;
+}
+.agent-tree,
+.agent-tree ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-tree {
+  --indent: 28px;
+  --joint: 15px;
+  padding: 4px 0 16px;
+}
+.agent-tree ol {
+  margin-left: var(--indent);
+}
+.agent-tree li {
+  position: relative;
+  padding-top: 14px;
+}
+.agent-tree ol > li::before,
+.agent-tree ol > li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: calc(-1 * var(--joint));
+  border-left: 1.5px solid var(--border);
+}
+.agent-tree ol > li::before {
+  top: 0;
+  height: 40px;
+  width: var(--joint);
+  border-bottom: 1.5px solid var(--border);
+  border-bottom-left-radius: 10px;
+}
+.agent-tree ol > li:not(:last-child)::after {
+  top: 30px;
+  bottom: 0;
+}
+.agent-tree .agent-node {
+  min-width: 210px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 3px 10px var(--shadow);
+  padding: 12px 14px 9px;
+  background: var(--card);
+  gap: 5px;
+}
+.agent-node[data-context='true'] {
+  background: var(--surface);
+  border-style: dashed;
+}
+.node-title,
+.node-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.node-avatar {
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.node-avatar svg {
+  color: var(--accent);
+}
+.node-title strong {
+  overflow-wrap: anywhere;
+}
+.node-title .node-state {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.node-state::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bar, var(--muted));
+}
+.node-state[data-state='paused'],
+.node-state[data-state='waiting'],
+.node-state[data-state='joining'],
+.tool-call[data-state='interrupted'] {
+  --bar: #db9732;
+}
+.node-state[data-state='done'],
+.tool-call[data-state='completed'] {
+  --bar: var(--green);
+}
+.node-state[data-state='running'],
+.node-state[data-state='ready'],
+.tool-call[data-state='running'] {
+  --bar: var(--accent);
+}
+.node-state[data-state='failed'],
+.tool-call[data-state='failed'] {
+  --bar: var(--red);
+}
+.node-actions {
+  flex-wrap: wrap;
+  gap: 0 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.node-actions button {
+  font-size: 12px;
+  gap: 4px;
+  min-height: 30px;
+}
+.node-actions button[aria-expanded] {
+  margin-right: auto;
+  color: var(--muted);
+}
+.node-actions svg,
+.inspect-filters svg,
+.time-axis svg {
+  width: 14px;
+  height: 14px;
+}
+.time-axis {
+  padding: 8px var(--gutter);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.time-axis button {
+  padding: 5px 0;
+  font-size: 12px;
+}
+.tool-call {
+  --bar: #658adc;
+  font-variant-numeric: tabular-nums;
+}
+.tool-call .between {
+  gap: 8px;
+}
+.tool-call code {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.tool-call span,
+.tool-call small:last-child {
+  flex: none;
+  font-size: 12px;
+}
+.tool-call svg {
+  width: 100%;
+  height: 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--bar);
+}
+.tool-call[data-state='running'] rect {
+  animation: pulse 1s ease-in-out alternate infinite;
+}
+@media (max-width: 510px) {
+  .inspector header.between {
+    padding-inline: 10px;
+    gap: 2px;
+  }
+  .inspector header button {
+    font-size: 13px;
+    gap: 4px;
+    padding: 8px;
+  }
+  .inspector header svg {
+    width: 16px;
+  }
+  .tool-timeline .between {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .inspect-filters select {
+    flex: 1;
+    max-width: 100%;
+  }
+  .inspect-filters select + label {
+    flex-basis: 100%;
+  }
+  .agent-tree {
+    --indent: 18px;
+    --joint: 10px;
+  }
+  .agent-tree .agent-node {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 355px) {
+  .inspector header button:not(.icon) svg {
+    display: none;
+  }
+}

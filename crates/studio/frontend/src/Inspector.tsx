@@ -1,6 +1,9 @@
-import { useEffect, useRef, type ReactNode } from 'react'
-import { Activity, Network, X } from 'lucide-react'
-import { labels, recipients, type Detail, type Trace } from './domain'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Activity, Network, Wrench, X } from 'lucide-react'
+import type { Detail, ToolSpan, Trace } from './domain'
+import { AgentTree } from './AgentTree'
+import { ToolTimeline } from './ToolTimeline'
+import './inspection.css'
 
 export function Modal({
   children,
@@ -31,25 +34,41 @@ export function Modal({
   )
 }
 
-export type Panel = 'agents' | 'trace'
+export type Panel = 'agents' | 'trace' | 'tools'
 type Props = {
   detail: Detail
   panel: Panel
   change: (p: Panel) => void
   target: (id: number) => void
+  tools?: ToolSpan[]
+  toolsError?: Error | null
   events?: Trace[]
   error?: Error | null
   close: () => void
 }
 
-export function Inspector({ detail, panel, change, target, events, error, close }: Props) {
-  const available = recipients(detail)
+export function Inspector({
+  detail,
+  panel,
+  change,
+  target,
+  tools,
+  toolsError,
+  events,
+  error,
+  close,
+}: Props) {
+  const [selected, select] = useState<number | null>(null)
   return (
     <section className="inspector">
       <header className="between">
         <button aria-pressed={panel === 'agents'} onClick={() => change('agents')}>
           <Network />
           Agent
+        </button>
+        <button aria-pressed={panel === 'tools'} onClick={() => change('tools')}>
+          <Wrench />
+          工具调用
         </button>
         <button aria-pressed={panel === 'trace'} onClick={() => change('trace')}>
           <Activity />
@@ -62,25 +81,29 @@ export function Inspector({ detail, panel, change, target, events, error, close 
       <div className="stats">
         {detail.agents.length} 个成员 · {detail.tokens.toLocaleString()} tokens
       </div>
-      <div className="records">
-        {panel === 'agents'
-          ? detail.agents.map((a) => (
-              <div className="record" key={a.id}>
-                <div className="between">
-                  <strong>
-                    {a.role} #{a.id}
-                  </strong>
-                  <span>{a.paused ? '已暂停' : labels[a.status]}</span>
-                </div>
-                <small>
-                  {a.parent ? '上级 #' + a.parent : '主 Agent'} · 已执行 {a.turns} 回合
-                </small>
-                {available.some((t) => t.id === a.id) && (
-                  <button onClick={() => target(a.id)}>选择此成员</button>
-                )}
-              </div>
-            ))
-          : error
+      {panel === 'agents' && (
+        <AgentTree
+          detail={detail}
+          target={target}
+          inspect={(id) => {
+            select(id)
+            change('tools')
+          }}
+        />
+      )}
+      {panel === 'tools' &&
+        (toolsError ? (
+          <p className="inspect-note" role="alert">
+            {toolsError.message}
+          </p>
+        ) : !tools ? (
+          <p className="inspect-note">正在加载…</p>
+        ) : (
+          <ToolTimeline agents={detail.agents} selected={selected} select={select} calls={tools} />
+        ))}
+      {panel === 'trace' && (
+        <div className="records">
+          {error
             ? error.message
             : !events
               ? '正在加载…'
@@ -93,11 +116,12 @@ export function Inspector({ detail, panel, change, target, events, error, close 
                       </code>
                       <small>
                         {new Date(e.time * 1000).toLocaleTimeString('zh-CN')}
-                        {e.agent ? ' · Agent #' + e.agent + ' · 第 ' + e.turn + ' 回合' : ''}
+                        {e.agent ? ' · Agent #' + e.agent + ' · 第 ' + (e.turn + 1) + ' 回合' : ''}
                       </small>
                     </div>
                   ))}
-      </div>
+        </div>
+      )}
     </section>
   )
 }
