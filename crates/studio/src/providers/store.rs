@@ -97,7 +97,8 @@ impl Providers {
             // Never silently replace a missing ID with the startup endpoint.
             match fs::read(item.path())
                 .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .and_then(|bytes| serde_json::from_slice::<Preset>(&bytes).ok())
+                .filter(|preset| super::valid_url(&preset.model.endpoint))
             {
                 Some(preset) => {
                     entries.insert(

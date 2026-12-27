@@ -55,8 +55,14 @@ struct Credential {
 fn invalid() -> Error {
     Error(
         StatusCode::BAD_REQUEST,
-        "请检查模型名、协议和完整端点地址。仅本机允许 HTTP，请勿在地址中填写密钥。",
+        "请检查模型名、协议和完整端点地址。仅本机允许 HTTP，地址不能包含密钥、查询参数或片段。",
     )
+}
+
+// x-model checks credentials and hosts on every profile. Studio also
+// excludes version queries and empty userinfo from browser-visible URLs.
+fn valid_url(url: &str) -> bool {
+    !url.contains(['?', '#', '@', '\\']) && !url.contains(char::is_whitespace)
 }
 
 fn validate_key(key: &str, public: &impl Serialize) -> Result<()> {
@@ -76,6 +82,9 @@ fn validate_key(key: &str, public: &impl Serialize) -> Result<()> {
 
 impl Draft {
     fn validate(&self, base: &Application) -> Result<()> {
+        if !valid_url(&self.model.endpoint) {
+            return Err(invalid());
+        }
         validate_key(&self.key, &(&self.name, &self.model, &self.options))?;
         self.apply(base)?;
         Ok(())
@@ -187,3 +196,6 @@ impl Providers {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
