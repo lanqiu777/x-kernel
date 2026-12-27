@@ -15,6 +15,54 @@ Studio 是一个本机单用户网页。前端采用 React 19、TypeScript、Tan
 
 `--demo` 不读取模型密钥，正常退出会删除临时会话。要持久使用真实模型，可设置 `DEEPSEEK_API_KEY` 后执行 `./x-studio --deepseek`。这个内置快捷方式请求流式回复，调用可能计费。团队能力需另行配置。通用入口仍接受可信的配置文件。
 
+## 从独立想法到跨团队协作
+
+如果只想聊天，执行 `./x-studio --setup` 或双击 Mac 包里的 `Setup.command`。打开启动链接，点击「模型设置」，添加一个模型，测试连接并保存。配置步骤、四种协议、密钥解锁和测试范围见[模型适配](Model.md)。网页录入的密钥只存在当前进程内。使用真实服务可能计费。
+
+需要文件工具和可委派的团队时，进入解压目录后运行以下命令。它也适用于源码构建的二进制。示例默认连接本机 8080。如果没有这个服务，请在页面上保存并选用一个支持工具调用的模型。
+
+```sh
+./x-studio "$PWD/profiles/team.json" "$HOME/.x-kernel/team" --session-tools
+```
+
+1. 在「研发 LD」会话安排发布检查。点击「新建会话」，独立讨论一个需求，不会打断原任务。此时两个会话各有根 Agent、调度器、预算、模型和工作区。
+2. 在独立会话点「会话协作」，选「研发 LD」为上级，保存关系。左侧「协作树」会显示层级。再次选择「独立会话」即可解除。可以把测试 LD 挂到项目 LD 下，再把自动化测试挂到测试 LD 下。系统拒绝循环关系。
+3. 选择「写消息」，指定目标会话，手写结论或引用最近回答后编辑。目标会话出现待确认角标。只有点击「接收并执行」才会将带来源和编号的正文加入目标根 Agent 的输入。接收前检查内容，执行可能调用工具或产生费用。
+4. 运行中收到的消息在下一步处理，暂停中先排队，已完成的会话会追问一轮。待恢复会话要先手动恢复。失败或已取消的会话可以查看或忽略来信。挂接和解除不会复制历史、改变权限或级联取消任务。要复制历史前缀，使用「从这里分支」。
+
+用户可向任意其他本机会话发信。启动参数 `--session-tools` 另外授权模型使用两个[会话工具](../../crates/studio/src/office/tools.rs)。只有根 Agent 可以通过 `session_contacts` 获取直属上下级的 ID 和关系，或用 `session_send` 给其中一个联系人发待确认消息。发送时重新核对当前关系。模型不能替你挂接会话、确认收件或读取其他会话的历史。默认关闭这两个工具。
+
+### 让不同会话读取不同目录
+
+```sh
+./x-studio profiles/team.json "$HOME/.x-kernel/team" \
+  --workspace qa=/absolute/path/to/qa-checkout \
+  --workspace backend=/absolute/path/to/backend-checkout --session-tools
+```
+
+新建时在输入框下选择工作区。这里只能选择宿主预先授权的名字。示例中的两个目录都需要有 `README.md` 和 `docs/runtime.md`，对应 `guide` 和 `runtime`。可以换成自己的项目配置，显式列出允许读取的文件。启动时检查文件与技能，发起会话前重新读取只读快照。命名目录在 Unix 上使用目录描述符逐层打开，拒绝绝对别名路径、上跳和符号链接。技能仍取自原配置。包含外部 MCP 进程的配置不能切换命名目录。完整边界见[工作区](../workspace.md)。
+
+`profiles/team.json` 里的相对文件路径以 `profiles` 的上级目录为基准，其他目录中的配置以配置文件所在目录为基准。可以从 `/tmp` 直接传入配置的绝对路径。前台模式若省略数据目录，常规配置会把会话存到启动目录下的 `.runs/studio`，请在临时目录外指定固定的私有目录以便长期使用。
+
+### 后台进程与重连
+
+在 macOS 或 Linux 运行以下命令。使用 `start` 只启动一个本机用户进程，不会安装自启服务。关掉网页或原终端后仍能运行。默认数据目录是 `~/.x-kernel/studio`。如果启动时指定目录，后续命令也要带上同一目录。
+
+```sh
+./x-studio start profiles/team.json "$HOME/.x-kernel/team" --session-tools
+./x-studio status "$HOME/.x-kernel/team"
+./x-studio open "$HOME/.x-kernel/team"
+./x-studio stop "$HOME/.x-kernel/team"
+```
+
+`open` 在终端重新打印私有链接。不要分享。后台模式要求数据目录属于当前用户且权限为 0700。[控制端](../../crates/studio/src/background.rs) 通过本机 Unix socket 核对双方的用户身份，启动令牌不写入文件。路径过长或系统不允许 Unix socket 时，改用较短的数据目录或去掉 `start` 在前台运行。后台运行没有持久化日志，排障可用前台模式。关机、退出登录或服务崩溃后需重新启动，未完成的会话需显式恢复。重启后为已锁定的模型重新输入密钥。
+
+### 数据和故障边界
+
+[协作存储](../../crates/studio/src/office/store.rs) 在数据目录的 `studio.sqlite3` 中保存绑定、上下级关系和收件箱。单个会话的历史仍由自己的 Journal 持有。备份时请停止进程并保存整个数据目录，包括 `providers`。旧版会话首次载入时使用当次启动的默认配置，请沿用原配置升级。新会话在追问和恢复时核对端点、模型、选项、工作区和技能路径。分支继承绑定，单独建立收件箱和管理关系。
+
+每封信最多 16 KiB，每个收件箱最多 64 条待处理消息，界面优先列出待收消息，最多显示 128 条。两个页面同时接收时只有一个能取得投递权。投递成功表示消息已入队，不代表模型完成了操作。两个数据库之间没有跨库事务，提交后如果丢失回执，会显示「投递结果未知」。先按消息编号检查目标会话，服务不会自动补发。
+
 ## 从源码启动单成员回显演示
 
 从仓库根目录执行。需要 Rust stable、C 编译器和 Python 3.10+。首次编译需要下载依赖。
@@ -70,9 +118,15 @@ cargo run --locked -p x-studio -- profiles/chat.json .runs/studio-local
 
 | 接口 | 请求与响应 | 实现 |
 | --- | --- | --- |
+| `GET/POST /api/providers` | 列出部署或保存命名模型，密钥只写 | [模型设置](../../crates/studio/src/providers.rs) |
+| `POST /api/providers/test` | 测试草稿，已保存的配置用 `/api/providers/{id}/test` | 只返回结果和耗时 |
+| `POST /api/providers/{id}/key` | 更新密钥或传空字符串锁定 | 不修改已启动的模型客户端 |
+| `POST /api/sessions/{id}/lead` | `{"lead":"上级ID"}`，传 null 解除 | [协作接口](../../crates/studio/src/office.rs) |
+| `GET/POST /api/sessions/{id}/mail` | 获取往来记录或提交 `{"to":"目标ID","text":"结论"}` | 接收前不进入会话历史 |
+| `POST /api/sessions/{id}/mail/{mail}` | action 为 accept 或 dismiss | 接收或忽略 |
 | `GET /api/manual` | 首页和章节的 Markdown 正文 | `manual` 只返回编译时指定的文档 |
 | `GET /api/sessions` | 模型名和按更新时间排列的会话摘要 | [Studio::open 与 list](../../crates/studio/src/sessions.rs) |
-| `POST /api/sessions` | 发送 `{"text":"任务"}` 得到随机 ID | [create](../../crates/studio/src/api.rs) 调用 `Application::session` |
+| `POST /api/sessions` | 发送 `{"text":"任务"}` 得到随机 ID，可选 provider 和 workspace | [create](../../crates/studio/src/api.rs) 调用 `Application::session` |
 | `GET /api/sessions/{id}` | 消息、成员、累计用量和经过筛选的错误提示 | `detail` 读取 Journal，成员仅暴露 AgentInfo |
 | `POST /api/sessions/{id}` | 例如 `{"action":"send","agent":1,"text":"补充说明"}` | `control` 按状态选择在线控制、追问或恢复。其他动作有 `pause`、`resume`、`cancel`、`restore` |
 | `GET /api/sessions/{id}/stream` | reset、append、end 帧 | [预览服务](../../crates/studio/src/stream.rs) 只保留当前根模型轮次的前 128 KiB，长回答最终以数据库为准 |

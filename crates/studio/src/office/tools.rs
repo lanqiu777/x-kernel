@@ -67,10 +67,20 @@ pub fn attach(
             json!(["to", "text"]),
         ),
     ] {
-        registry.register(owner,Spec{
-            name:name.into(),description:description.into(),
-            schema:json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}),
-        },Arc::new(Bridge{id:id.into(),office:office.clone(),send:name==SEND}))?;
+        let spec = Spec {
+            name: name.into(),
+            description: description.into(),
+            schema: json!({
+                "type": "object", "properties": properties,
+                "required": required, "additionalProperties": false
+            }),
+        };
+        let tool = Bridge {
+            id: id.into(),
+            office: office.clone(),
+            send: name == SEND,
+        };
+        registry.register(owner, spec, Arc::new(tool))?;
     }
     registry.permit(
         allowed

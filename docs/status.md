@@ -20,6 +20,8 @@
 | 模块 | 可验收的内容 | 证据与边界 |
 | --- | --- | --- |
 | [会话 SDK](wiki/Sessions.md) | 共享配置、会话隔离、控制句柄、断点恢复、成功后多轮追问 | [会话测试](../crates/app/tests/sessions.rs)。追问沿用预算，无跨模型迁移 |
+| 会话协作 | 可选本机后台服务、独立工作区、多层会话管理、确认后投递 | [跨团队测试](../scripts/studio_teams.py)、[解包验收](../scripts/accept_studio.py)。无跨主机路由或系统自启 |
+| 模型配置 | UI 新增、测试、复制、解锁和按会话绑定 | [重启测试](../scripts/providers.py)。密钥仅驻留进程内存 |
 | [Studio](wiki/Studio.md) | 本地网页、历史切换、成员控制、事件查询、重启发现 | [HTTP 与进程测试](../scripts/studio.py)。本机单用户，支持根文本 SSE、团队拓扑、调用时间线和历史分支。状态、事件和工具面板仍定期刷新 |
 | [中文 Wiki](wiki/Home.md) | 架构、关键 API、故障语义、源码导航与维护 | [链接和导出检查](../scripts/wiki.py)。GitHub 原生 Wiki 需要独立初始化 |
 

@@ -226,3 +226,72 @@ impl Office {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn fixture() -> Result<Office> {
+        let office = Office::init(Connection::open_in_memory()?)?;
+        let binding = Binding {
+            workspace: "default".into(),
+            provider: "default".into(),
+            model: "test".into(),
+            signature: "test".into(),
+        };
+        for id in ["lead", "qa", "dev", "worker"] {
+            office.bind(id, &binding).await?;
+        }
+        for (id, lead) in [("dev", "lead"), ("qa", "lead"), ("worker", "qa")] {
+            assert!(office.assign(id.into(), Some(lead.into())).await?);
+        }
+        Ok(office)
+    }
+
+    #[tokio::test]
+    async fn agent_mail_rechecks_direct_relationship_at_send_time() -> Result<()> {
+        let office = fixture().await?;
+        let send =
+            |from: &str, to: &str| office.enqueue(from.into(), to.into(), "hello".into(), true);
+        assert!(send("qa", "lead").await?.is_some());
+        assert!(send("lead", "qa").await?.is_some());
+        assert!(send("qa", "dev").await?.is_none());
+        assert!(send("worker", "lead").await?.is_none());
+        assert!(!office.assign("lead".into(), Some("worker".into())).await?);
+        assert_eq!(office.contacts("worker".into()).await?.len(), 1);
+        assert!(office.assign("worker".into(), None).await?);
+        assert!(send("worker", "qa").await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn lost_delivery_receipt_never_reopens_the_envelope() -> Result<()> {
+        let office = fixture().await?;
+        let id = office
+            .enqueue("dev".into(), "qa".into(), "request".into(), false)
+            .await?
+            .unwrap();
+        assert!(
+            office
+                .claim("dev".into(), id.clone(), false)
+                .await?
+                .is_none()
+        );
+        assert!(
+            office
+                .claim("qa".into(), id.clone(), false)
+                .await?
+                .is_some()
+        );
+        assert!(
+            office
+                .claim("qa".into(), id.clone(), false)
+                .await?
+                .is_none()
+        );
+        assert_eq!(office.messages("qa".into()).await?[0].status, "uncertain");
+        office.settle(id.clone(), true).await?;
+        assert!(office.settle(id, false).await.is_err());
+        Ok(())
+    }
+}

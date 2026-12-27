@@ -19,6 +19,12 @@ cd x-kernel-*/
 
 打开终端打印的完整链接，发送一条任务。内置演示使用模拟模型、真实团队和两次只读文件调用，可以直接试用流式预览、Agent 拓扑、工具时间线和从历史回答分支。演示在正常退出时清理本次临时目录。无需安装 Node、Python、Rust 或另起模型服务。macOS 包未做 Apple 公证。在线模式见 [Studio 使用指南](docs/wiki/Studio.md)，原生文档见 [GitHub Wiki](https://github.com/lanqiu777/x-kernel/wiki)。
 
+## 用自己的模型和团队
+
+- 直接运行 `./x-studio`，在「模型设置」里添加、测试和选择模型。网页输入的 API Key 仅留在进程内存，重启后需重新解锁。
+- 在解压目录运行 `./x-studio start profiles/team.json "$HOME/.x-kernel/team" --session-tools`。团队示例默认连本机 8080，可从页面改选支持工具的模型。用 `./x-studio open "$HOME/.x-kernel/team"` 重新获取链接，用 `./x-studio stop "$HOME/.x-kernel/team"` 退出。
+- 新想法可先独立讨论，再从「会话协作」加入上级会话，选择性地转交结论。详见[工作区授权、后台进程和收件箱](docs/wiki/Studio.md)。
+
 ## 从源码体验一次对话
 
 已安装 Rust stable、C 编译器和 Python 3.10+ 时，在仓库根目录运行以下命令，打开终端打印的完整本机链接。
