@@ -1,6 +1,8 @@
 //! Local, single-user session console. Assets ship inside the executable.
 #![forbid(unsafe_code)]
 mod api;
+mod assets;
+mod demo;
 mod sessions;
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -8,7 +10,7 @@ use axum::{
     extract::{DefaultBodyLimit, Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::get,
 };
 use sessions::Studio;
@@ -51,29 +53,7 @@ async fn guard(State(access): State<Arc<Access>>, req: Request, next: Next) -> R
 
 fn routes(studio: Arc<Studio>, access: Access) -> Router {
     Router::new()
-        .route("/", get(async || Html(include_str!("../web/index.html"))))
-        .route(
-            "/app.css",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("../web/app.css"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../web/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/licenses.txt",
-            get(async || include_str!("../web/licenses.txt")),
-        )
+        .fallback(get(assets::serve))
         .route("/api/manual", get(api::manual))
         .route("/api/sessions", get(api::list).post(api::create))
         .route("/api/sessions/{id}", get(api::detail).post(api::control))
@@ -97,7 +77,7 @@ fn random_hex<const N: usize>() -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let usage = "x-studio PROFILE [DIRECTORY] [PORT]";
+    let usage = "x-studio --demo | x-studio (PROFILE | --deepseek) [DIRECTORY] [PORT]";
     if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
         println!("{usage}");
         return Ok(());
@@ -113,7 +93,36 @@ async fn main() -> Result<()> {
         .transpose()
         .context("invalid port")?
         .unwrap_or(0);
-    let studio = Studio::open(&args[0], dir).await?;
+    let mut demo = None;
+    let (config, dir) = match args[0].as_str() {
+        "--demo" => {
+            ensure!(args.len() == 1, "{usage}");
+            let (temp, config) = demo::Demo::open().await?;
+            let dir = temp.0.clone();
+            demo = Some(temp);
+            eprintln!("临时团队演示，正常退出时删除本次数据。");
+            (config, dir)
+        }
+        "--deepseek" => {
+            let mut config: x_app::Config =
+                serde_json::from_str(include_str!("../../../profiles/deepseek.json"))?;
+            config.options.stream = true;
+            (config, dir)
+        }
+        path => (serde_json::from_slice(&std::fs::read(path)?)?, dir),
+    };
+    let model = config.model.model.clone();
+    let mut app = x_app::Application::new(config)?;
+    if demo.is_some() {
+        app = app.with_keys(String::new(), String::new());
+    } else if args[0] == "--deepseek" {
+        let key = std::env::var("DEEPSEEK_API_KEY")
+            .or_else(|_| std::env::var("X_KERNEL_API_KEY"))
+            .context("set DEEPSEEK_API_KEY")?;
+        ensure!(!key.trim().is_empty(), "empty DEEPSEEK_API_KEY");
+        app = app.with_keys(key, String::new());
+    }
+    let studio = Studio::open(app, model, dir).await?;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let host = listener.local_addr()?.to_string();
     let token = random_hex::<32>()?;

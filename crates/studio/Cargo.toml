@@ -13,3 +13,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 getrandom = "0.4"
+x-kernel.workspace = true
+x-model.workspace = true
+futures-util.workspace = true
+tokio-util.workspace = true

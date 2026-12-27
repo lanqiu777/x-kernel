@@ -1601,12 +1601,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "futures-util",
  "getrandom 0.4.4",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "x-agent",
  "x-app",
+ "x-kernel",
+ "x-model",
 ]
 
 [[package]]

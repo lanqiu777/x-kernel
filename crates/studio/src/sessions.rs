@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::sync::{Mutex, Semaphore};
 use x_agent::{Handle, Snapshot, Status};
-use x_app::{Application, Config, Journal, Session};
+use x_app::{Application, Journal, Session};
 
 const CAPACITY: usize = 8;
 type Index = BTreeMap<String, Entry>;
@@ -93,10 +93,7 @@ fn row(id: String, state: &Snapshot, updated: u64) -> Result<Summary> {
 }
 
 impl Studio {
-    pub async fn open(profile: &str, dir: PathBuf) -> Result<Arc<Self>> {
-        let config: Config = serde_json::from_slice(&fs::read(profile)?)?;
-        let model = config.model.model.clone();
-        let app = Application::new(config)?;
+    pub async fn open(app: Application, model: String, dir: PathBuf) -> Result<Arc<Self>> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
