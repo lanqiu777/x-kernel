@@ -19,7 +19,7 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-        endpoint = "api/manual" if path == "@manual" else "api/sessions" + path
+        endpoint = "api/" + path[1:] if path.startswith("@") else "api/sessions" + path
         request = Request(self.base + endpoint, data, headers)
         try:
             response = self.http.open(request, timeout=5)
