@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, RwLock, Weak},
     time::Duration,
 };
-pub use workspace::Workspace;
+pub use workspace::{Workspace, WorkspaceRoot, WorkspaceSnapshot};
 use x_kernel::{Context, Event, Hook, Manifest, Plugin, Scope};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

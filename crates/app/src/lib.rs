@@ -7,6 +7,7 @@ mod hooks;
 mod journal;
 mod library;
 mod preflight;
+mod profile;
 mod session;
 mod team;
 
@@ -18,7 +19,7 @@ pub use journal::{Branch, ChatMessage, Durable, Journal, ToolSpan};
 pub use library::Library;
 pub use session::Policy;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ use std::{path::PathBuf, sync::Arc};
 use x_agent::{Limits, Runtime};
 use x_kernel::{Context, Event, Kernel, Manifest, Plugin};
 use x_model::{Client, Models, Options, Profile};
-use x_tools::{Registry, ServerConfig, Skills, Tools};
+use x_tools::{Registry, ServerConfig, Skills, Tools, WorkspaceRoot, WorkspaceSnapshot};
 
 #[derive(Clone, Default, Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -75,6 +76,12 @@ fn rounds() -> usize {
     8
 }
 
+struct Resources {
+    config: Config,
+    library: Library,
+    workspace: Option<WorkspaceSnapshot>,
+}
+
 impl Config {
     pub async fn mount(
         self,
@@ -90,34 +97,23 @@ impl Config {
         journal: Option<Journal>,
     ) -> Result<Option<x_kernel::Generation>> {
         let worker_key = std::env::var("X_KERNEL_WORKER_KEY").unwrap_or_default();
-        self.assemble(kernel, key, worker_key, journal).await
+        self.resources(None)
+            .await?
+            .assemble(kernel, key, worker_key, journal)
+            .await
     }
 
-    async fn assemble(
-        mut self,
-        kernel: &mut Kernel,
-        key: String,
-        worker_key: String,
-        journal: Option<Journal>,
-    ) -> Result<Option<x_kernel::Generation>> {
+    async fn resources(mut self, root: Option<&WorkspaceRoot>) -> Result<Resources> {
         self.plan()?;
-        let profile_key = serde_json::to_string(&(&self.model, &self.worker))?;
-        let mut models = Models::default();
-        if let Some(worker) = self.worker {
-            models.insert("worker", Client::new(worker, worker_key)?)?;
-        }
-        models.insert("root", Client::new(self.model, key)?)?;
         let mut library = Library::default();
         if !self.skills.is_empty()
             || !self.available_skills.is_empty()
             || self.roles.values().any(|r| !r.skills.is_empty())
         {
-            let catalog = Skills::discover(
-                &self
-                    .skill_root
-                    .ok_or_else(|| anyhow::anyhow!("missing skill_root"))?,
-            )
-            .await?;
+            let path = self.skill_root.as_deref().context("missing skill_root")?;
+            let catalog = Skills::discover(path)
+                .await
+                .with_context(|| format!("cannot load skills from {}", path.display()))?;
             for name in catalog.order(&self.skills)? {
                 library.shared.push('\n');
                 library.shared.push_str(&catalog.load(&name).await?);
@@ -128,22 +124,51 @@ impl Config {
             }
             library.catalog = catalog;
         }
-        let plugin = Loop {
-            instructions: self.instructions,
-            profile_key,
-            policy: self.policy,
-            library,
-            journal,
-            options: self.options,
-            max_calls: self.max_calls,
-            delegate: self.delegate,
-            team: self.team,
-            roles: Arc::new(self.roles),
-            limits: self.limits,
+        let workspace = match self.workspace.take() {
+            Some(files) => Some(files.snapshot(root).await?),
+            None => None,
         };
-        let mut plugins: Vec<Box<dyn Plugin>> = vec![Box::new(Tools(self.allow)), Box::new(models)];
+        Ok(Resources {
+            config: self,
+            library,
+            workspace,
+        })
+    }
+}
+
+impl Resources {
+    async fn assemble(
+        self,
+        kernel: &mut Kernel,
+        key: String,
+        worker_key: String,
+        journal: Option<Journal>,
+    ) -> Result<Option<x_kernel::Generation>> {
+        let config = self.config;
+        let profile_key = serde_json::to_string(&(&config.model, &config.worker))?;
+        let mut models = Models::default();
+        if let Some(worker) = config.worker {
+            models.insert("worker", Client::new(worker, worker_key)?)?;
+        }
+        models.insert("root", Client::new(config.model, key)?)?;
+        let plugin = Loop {
+            instructions: config.instructions,
+            profile_key,
+            policy: config.policy,
+            library: self.library,
+            journal,
+            options: config.options,
+            max_calls: config.max_calls,
+            delegate: config.delegate,
+            team: config.team,
+            roles: Arc::new(config.roles),
+            limits: config.limits,
+        };
+        let mut plugins: Vec<Box<dyn Plugin>> =
+            vec![Box::new(Tools(config.allow)), Box::new(models)];
         plugins.extend(
-            self.servers
+            config
+                .servers
                 .into_iter()
                 .map(|s| Box::new(s) as Box<dyn Plugin>),
         );

@@ -103,6 +103,7 @@ impl Session {
     }
     pub(crate) async fn start(
         app: &Application,
+        resources: crate::Resources,
         state: Snapshot,
         durable: Option<(Durable, File)>,
         previous: Option<(usize, String)>,
@@ -110,9 +111,7 @@ impl Session {
         let mut kernel = Kernel::default();
         let journal = durable.as_ref().map(|(store, _)| store.journal.clone());
         let prepare = async {
-            app.config
-                .as_ref()
-                .clone()
+            resources
                 .assemble(
                     &mut kernel,
                     app.key.to_string(),

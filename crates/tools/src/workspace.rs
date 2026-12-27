@@ -1,8 +1,10 @@
 //! A trusted host selects exact files at installation. Model-facing requests
 //! resolve aliases against an immutable in-memory snapshot and never open paths.
+mod root;
 use crate::{Registry, Spec, Tool};
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
+pub use root::WorkspaceRoot;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -29,8 +31,13 @@ struct Document {
 
 type Documents = BTreeMap<String, Document>;
 
+/// Installation consumes only these validated documents. No file is reopened.
+pub struct WorkspaceSnapshot(Arc<Documents>);
+
 impl Workspace {
-    async fn snapshot(&self) -> Result<Documents> {
+    /// Resolve the allowlist once, before committing a new session to disk.
+    /// With a root, paths must be relative to that directory.
+    pub async fn snapshot(&self, root: Option<&WorkspaceRoot>) -> Result<WorkspaceSnapshot> {
         ensure!(
             (1..=MAX_FILES).contains(&self.files.len()),
             "workspace must contain 1..32 files"
@@ -47,22 +54,28 @@ impl Workspace {
                 "invalid workspace alias"
             );
             let limit = remaining.min(MAX_FILE);
-            // Reject links and special files before opening (notably FIFOs).
-            // Bound the actual read too, independently of the metadata size.
-            let metadata = fs::symlink_metadata(path)
-                .await
-                .with_context(|| format!("cannot inspect workspace file {alias}"))?;
+            let file = async {
+                if let Some(root) = root {
+                    return root.file(path).await;
+                }
+                // Trusted, explicit host paths retain the original behaviour.
+                let metadata = fs::symlink_metadata(path).await?;
+                ensure!(metadata.is_file(), "expected regular file for {alias}");
+                Ok(fs::File::open(path).await?)
+            }
+            .await
+            .with_context(|| {
+                let full = root.map_or_else(|| path.clone(), |root| root.path().join(path));
+                format!(
+                    "cannot open workspace file {alias} at {} (expected regular file)",
+                    full.display()
+                )
+            })?;
+            let metadata = file.metadata().await?;
             ensure!(metadata.is_file(), "expected regular file for {alias}");
             ensure!(
                 metadata.len() <= limit as u64,
                 "workspace limit exceeded by {alias}"
-            );
-            let file = fs::File::open(path)
-                .await
-                .with_context(|| format!("cannot open workspace file {alias}"))?;
-            ensure!(
-                file.metadata().await?.is_file(),
-                "expected regular file for {alias}"
             );
             let mut bytes = Vec::new();
             file.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
@@ -79,7 +92,7 @@ impl Workspace {
                 },
             );
         }
-        Ok(docs)
+        Ok(WorkspaceSnapshot(Arc::new(docs)))
     }
 }
 
@@ -171,8 +184,19 @@ impl Plugin for Workspace {
         Manifest::new("workspace").requires::<Registry>()
     }
     async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
+        self.snapshot(None).await?.install(ctx).await
+    }
+}
+
+#[async_trait]
+impl Plugin for WorkspaceSnapshot {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("workspace").requires::<Registry>()
+    }
+
+    async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
         let registry = ctx.require::<Registry>()?;
-        let docs = Arc::new(self.snapshot().await?);
+        let docs = &self.0;
         for (op, name, description, properties, required) in [
             (
                 Operation::List,
@@ -292,19 +316,19 @@ mod tests {
         let (path, workspace) = fixture("validation")?;
         for bytes in [vec![0xff], vec![0], vec![b'a'; MAX_FILE + 1]] {
             fs::write(&path, bytes).await?;
-            assert!(workspace.snapshot().await.is_err());
+            assert!(workspace.snapshot(None).await.is_err());
         }
         fs::write(&path, vec![b'a'; MAX_FILE]).await?;
         let large = Workspace {
             files: (0..5).map(|n| (format!("file{n}"), path.clone())).collect(),
         };
-        assert!(large.snapshot().await.is_err());
+        assert!(large.snapshot(None).await.is_err());
         fs::remove_file(&path).await?;
-        assert!(workspace.snapshot().await.is_err());
+        assert!(workspace.snapshot(None).await.is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("nonexistent", &path)?;
-            assert!(matches!(workspace.snapshot().await,
+            assert!(matches!(workspace.snapshot(None).await,
                 Err(error) if error.to_string().contains("expected regular file")));
 
             fs::remove_file(path).await?;

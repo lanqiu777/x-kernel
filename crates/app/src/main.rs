@@ -2,7 +2,6 @@
 mod console;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
-use tokio::fs;
 use x_agent::{Snapshot, Status};
 use x_app::{Application, Config, Journal, Session};
 
@@ -32,8 +31,10 @@ async fn main() -> Result<()> {
     match argv.as_slice() {
         ["-h" | "--help" | "help"] => println!("{USAGE}"),
         ["check", profile] => {
-            let config: Config = serde_json::from_slice(&fs::read(profile).await?)?;
-            println!("{}", serde_json::to_string_pretty(&config.plan()?)?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&Config::plan_file(profile).await?)?
+            );
         }
         ["trace", checkpoint] => {
             for row in Journal::reader(Path::new(checkpoint))?.trace().await? {
