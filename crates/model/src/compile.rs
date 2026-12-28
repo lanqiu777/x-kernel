@@ -46,6 +46,9 @@ impl Profile {
         if let Some(e) = &plan.effort {
             e.apply(self, &mut body);
         }
+        if opts.reasoning_summary {
+            self.request_summary(&mut body);
+        }
         if let Some(output) = &opts.output {
             output.apply(self.protocol, &mut body);
         }

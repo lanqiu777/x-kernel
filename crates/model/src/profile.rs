@@ -153,6 +153,9 @@ impl Effort {
                 body["thinking"] = json!({"type":"adaptive"});
                 body["output_config"]["effort"] = json!(e);
             }
+            Protocol::Gemini if *self == Self::Disabled => {
+                body["generationConfig"]["thinkingConfig"] = json!({"thinkingBudget":0})
+            }
             Protocol::Gemini => {
                 body["generationConfig"]["thinkingConfig"] =
                     json!({"thinkingLevel":e.to_ascii_uppercase()})
@@ -342,6 +345,7 @@ impl Profile {
         } else {
             None
         };
+        self.validate_summary(o)?;
         Ok(Plan {
             effort,
             max_tokens,

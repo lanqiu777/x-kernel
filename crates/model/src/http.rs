@@ -27,6 +27,10 @@ impl Client {
 }
 #[async_trait]
 impl Model for Client {
+    fn deployment(&self) -> Option<&Profile> {
+        Some(self.profile())
+    }
+
     async fn generate(&self, r: &Request, emit: &mut (dyn FnMut(Update) + Send)) -> Result<Reply> {
         let p = &self.profile;
         let body = p.compile(r)?;
@@ -102,7 +106,7 @@ impl Model for Client {
         );
         let mut total = 0;
         let mut stream = response.bytes_stream();
-        let mut decoder = Decoder::new(p.protocol);
+        let mut decoder = Decoder::for_request(p, &r.options)?;
         let mut data = vec![];
         while let Some(chunk) = stream.next().await {
             let bytes = chunk.map_err(|e| e.without_url())?;
@@ -115,12 +119,11 @@ impl Model for Client {
             }
         }
         let reply = if r.options.stream {
-            decoder.push(b"\n\n", emit)?;
-            decoder.finish()?
+            decoder.finish_with(emit)?
         } else {
             p.protocol.parse(serde_json::from_slice(&data)?)?
         };
-        let reply = p.bind(reply)?;
+        let mut reply = p.bind(reply)?;
         if r.options.output.is_some() && reply.calls.is_empty() {
             ensure!(
                 serde_json::from_str::<serde_json::Value>(&reply.text).is_ok_and(|v| v.is_object()),
@@ -128,6 +131,7 @@ impl Model for Client {
             );
         }
         if !r.options.stream {
+            crate::reasoning::Display::new(p, &r.options).finish(&mut reply, emit);
             emit(Update::Text(reply.text.clone()));
         }
         emit(Update::Complete);

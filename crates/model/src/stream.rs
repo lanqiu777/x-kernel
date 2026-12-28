@@ -1,11 +1,12 @@
 //! Decode SSE independently of HTTP packet and UTF-8 boundaries.
-use crate::{Protocol, Reply, Update};
+use crate::{Options, Profile, Protocol, Reply, Update, reasoning::Display};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Decoder {
     protocol: Protocol,
+    display: Display,
     buffer: Vec<u8>,
     lines: Vec<String>,
     body: Value,
@@ -29,6 +30,7 @@ fn append(v: &mut Value, s: &Value) {
 }
 
 impl Decoder {
+    /// A decoder without a deployment never surfaces reasoning as output.
     pub fn new(protocol: Protocol) -> Self {
         let body = match protocol {
             Protocol::Chat => json!({"choices":[{"message":{"role":"assistant"}}]}),
@@ -37,6 +39,7 @@ impl Decoder {
         };
         Self {
             protocol,
+            display: Display::default(),
             body,
             buffer: vec![],
             lines: vec![],
@@ -49,6 +52,16 @@ impl Decoder {
             size: 0,
         }
     }
+
+    /// Select the display policy negotiated for this particular request.
+    pub fn for_request(profile: &Profile, options: &Options) -> Result<Self> {
+        profile.validate_summary(options)?;
+        Ok(Self {
+            display: Display::new(profile, options),
+            ..Self::new(profile.protocol)
+        })
+    }
+
     pub fn push(&mut self, bytes: &[u8], emit: &mut dyn FnMut(Update)) -> Result<()> {
         for b in bytes {
             self.size += 1;
@@ -109,11 +122,12 @@ impl Decoder {
                 Some("response.failed" | "response.incomplete" | "error") => {
                     anyhow::bail!("response interrupted")
                 }
-                _ => (),
+                _ => self.display.response_delta(&v, emit),
             },
             Protocol::Chat => {
                 let c = &v["choices"][0];
                 let d = &c["delta"];
+                self.display.append(&d["reasoning_content"], emit);
                 text(&d["content"], emit);
                 let msg = &mut self.body["choices"][0]["message"];
                 for k in ["content", "reasoning_content"] {
@@ -151,6 +165,9 @@ impl Decoder {
                             v["content_block"].is_object() && !self.parts.contains_key(&idx),
                             "invalid content block"
                         );
+                        if v["content_block"]["type"] == "thinking" {
+                            self.display.append(&v["content_block"]["thinking"], emit);
+                        }
                         self.parts.insert(idx, v["content_block"].clone());
                         self.open_blocks.insert(idx);
                     }
@@ -158,7 +175,11 @@ impl Decoder {
                         let d = &v["delta"];
                         ensure!(self.open_blocks.contains(&idx), "block is closed");
                         let block = self.parts.get_mut(&idx).context("unopened block")?;
-                        text(&d["text"], emit);
+                        if block["type"] == "text" {
+                            text(&d["text"], emit);
+                        } else if block["type"] == "thinking" && d["type"] == "thinking_delta" {
+                            self.display.append(&d["thinking"], emit);
+                        }
                         for key in ["text", "thinking", "signature"] {
                             if d.get(key).is_some() {
                                 append(&mut block[key], &d[key]);
@@ -194,7 +215,9 @@ impl Decoder {
             Protocol::Gemini => {
                 let c = &v["candidates"][0];
                 for part in c["content"]["parts"].as_array().into_iter().flatten() {
-                    if part["thought"] != true {
+                    if part["thought"] == true {
+                        self.display.append(&part["text"], emit);
+                    } else {
                         text(&part["text"], emit);
                     }
                     self.body["candidates"][0]["content"]["parts"]
@@ -214,8 +237,13 @@ impl Decoder {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<Reply> {
-        self.push(b"\n\n", &mut |_| {})?;
+    pub fn finish(self) -> Result<Reply> {
+        self.finish_with(&mut |_| {})
+    }
+
+    /// Finish the current SSE frame, including a final summary-only event.
+    pub fn finish_with(mut self, emit: &mut dyn FnMut(Update)) -> Result<Reply> {
+        self.push(b"\n\n", emit)?;
         ensure!(
             self.done && self.args.is_empty() && self.open_blocks.is_empty(),
             "truncated stream"
@@ -228,6 +256,8 @@ impl Decoder {
             Protocol::Messages => self.body["content"] = parts,
             _ => (),
         }
-        self.protocol.parse(self.body)
+        let mut reply = self.protocol.parse(self.body)?;
+        self.display.finish(&mut reply, emit);
+        Ok(reply)
     }
 }
