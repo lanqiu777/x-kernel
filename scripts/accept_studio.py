@@ -28,6 +28,7 @@ def review(api):
             assert len(response.read()) > 128, resource
     assert len(api.call("@manual")) == 10
     source = "/" + api.call(body={"text": "发布演练"})["id"]
+    api.call(source + "/mtrace", status=401, Authorization="")
     api.call(source + "/stream", status=401, Authorization="")
     api.call(source + "/tools", status=401, Authorization="")
     api.call(source + "/fork", {"name": "blocked"}, status=401, Authorization="")

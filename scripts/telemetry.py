@@ -1,0 +1,100 @@
+"""Check the actual Studio daemon's GenAI spans against a local OTLP/HTTP receiver."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import threading
+
+from studio import Client
+from studio_demo import ROOT
+
+
+class Collector(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        assert self.headers.get_content_type() == "application/json"
+        assert "Authorization" not in self.headers
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.packets.append((self.path, data))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+def records(packets, signal, field):
+    for path, payload in packets:
+        if path != "/v1/" + signal:
+            continue
+        group = "Spans" if signal == "traces" else signal.capitalize()
+        for resource in payload["resource" + group]:
+            assert "x-studio" in json.dumps(resource["resource"])
+            for scope in resource["scope" + group]:
+                yield from scope[field]
+
+
+def verify(packets, stderr, token, models):
+    # Metadata must suffice to join exports without copying untrusted content.
+    public = json.dumps(packets, ensure_ascii=False) + stderr
+    for secret in (token, "private-task-marker", "private-key-marker", "预发布环境", "reasoning_content"):
+        assert secret not in public, "sensitive content in telemetry"
+    spans = list(records(packets, "traces", "spans"))
+    logs = list(records(packets, "logs", "logRecords"))
+    metrics = {m["name"] for m in records(packets, "metrics", "metrics")}
+    local = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
+    assert "session.started" in {event["event"] for event in local}
+    assert {"gen_ai.client.operation.duration", "x_kernel.tool.duration"} <= metrics
+    root, = [s for s in spans if s["name"].startswith("invoke_agent ")]
+    calls = [s for s in spans if s["name"].startswith(("chat ", "execute_tool "))]
+    assert any(s["name"].startswith("chat ") for s in calls)
+    assert len([s for s in calls if s["name"] == "execute_tool workspace_read"]) == 2
+    assert {(m["trace_id"], m["span_id"]) for m in models} == {
+        (s["traceId"], s["spanId"]) for s in calls if s["name"].startswith("chat ")
+    }
+    remote_ids = {(l.get("traceId"), l.get("spanId")) for l in logs}
+    local_ids = {(l.get("trace_id"), l.get("span_id")) for l in local}
+    for call in calls:
+        assert call["traceId"] == root["traceId"] and call["parentSpanId"] == root["spanId"]
+        assert (call["traceId"], call["spanId"]) in remote_ids & local_ids
+
+
+def main():
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OTEL_", "X_KERNEL_"))}
+    exe = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug/x-studio"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Collector) as server:
+        server.packets = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        env.update(X_KERNEL_LOG="info", X_KERNEL_API_KEY="private-key-marker",
+                   X_KERNEL_OTLP_ENDPOINT=f"http://127.0.0.1:{server.server_port}",
+                   NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        try:
+            with subprocess.Popen([exe, "--demo"], env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as proc:
+                try:
+                    api = Client(proc.stdout.readline().strip())
+                    session = api.call(body={"text": "private-task-marker"})["id"]
+                    api.wait("/" + session, "done")
+                    models = api.call("/" + session + "/mtrace")
+                finally:
+                    if proc.poll() is None:
+                        proc.send_signal(signal.SIGINT)
+                    try:
+                        _, stderr = proc.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        raise
+                assert proc.returncode == 0
+            verify(server.packets, stderr, api.token, models)
+        finally:
+            server.shutdown()
+            thread.join()
+    print("PASS: linked Studio trace, OTLP logs, metrics, application log facade and redaction")
+
+
+if __name__ == "__main__":
+    main()

@@ -91,6 +91,7 @@ def main():
         api = Client(url)
         path = "/" + api.call(body={"text": "controlled"})["id"]
         assert Gate.entered.wait(5)
+        assert api.call(path + "/mtrace")[0]["status"] == "running"
         api.call(path, {"action": "pause"})
         api.wait(path, "paused")
         api.call(path, {"action": "resume"})
@@ -118,6 +119,8 @@ def main():
             api.call(path, {"action": "restore"})
             assert "未知" in api.wait(path, "failed")["error"]
             assert Gate.calls == 1
+            interrupted, = api.call(path + "/mtrace")
+            assert interrupted["status"] == "interrupted" and interrupted["finished_ms"] is None
     print("Studio access, controls, conversation, trace and restart OK")
 
 
