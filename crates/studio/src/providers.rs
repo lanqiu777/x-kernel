@@ -94,6 +94,13 @@ impl Draft {
         base.with_model(self.model.clone(), self.options.clone(), self.key.clone())
             .map_err(|e| {
                 let hint = match e.root_cause().to_string().as_str() {
+                    "reasoning summary requires thinking" => "关闭推理后无法显示推理摘要",
+                    "reasoning summary unavailable on this chat deployment" => {
+                        "当前 Chat 部署没有公开推理摘要"
+                    }
+                    "messages summary requires adaptive thinking" => {
+                        "Messages 摘要需要指定推理档位"
+                    }
                     "tools disabled" => "当前团队需要工具调用，请启用工具能力或选择其他模型",
                     "streaming disabled" => "当前配置没有声明流式能力",
                     "unsupported built-in search" => "内置搜索需要支持该能力的 Responses 部署",

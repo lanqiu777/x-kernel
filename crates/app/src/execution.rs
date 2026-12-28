@@ -187,7 +187,9 @@ impl Session {
                 } = *active;
                 // Never keep a sender alive on behalf of a disconnected caller.
                 drop(handle);
+                log::info!(target: "x_kernel", "session.started");
                 let outcome = team.run(store.as_ref()).await;
+                log::info!(target: "x_kernel", "session.stopped");
                 shutdown(kernel, outcome).await
             }
         }

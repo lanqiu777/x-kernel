@@ -11,6 +11,7 @@ const USAGE: &str = "Usage:
   x-app run PROFILE CHECKPOINT [TASK] --resume
   x-app follow-up PROFILE CHECKPOINT TEXT
   x-app trace CHECKPOINT
+  x-app mtrace CHECKPOINT
   x-app check PROFILE";
 
 fn display(snapshot: &Snapshot) -> Result<()> {
@@ -28,7 +29,16 @@ fn display(snapshot: &Snapshot) -> Result<()> {
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let argv: Vec<_> = args.iter().map(String::as_str).collect();
+    let _telemetry = matches!(argv.first(), Some(&("run" | "resume" | "follow-up")))
+        .then(|| x_telemetry::init("x-app"))
+        .transpose()?;
     match argv.as_slice() {
+        ["mtrace", checkpoint] => {
+            for mut row in Journal::reader(Path::new(checkpoint))?.mtrace().await? {
+                row.summary = None;
+                println!("{}", serde_json::to_string(&row)?);
+            }
+        }
         ["-h" | "--help" | "help"] => println!("{USAGE}"),
         ["check", profile] => {
             println!(

@@ -111,6 +111,20 @@ pub(super) fn submitted(db: &Connection, step: Step, round: usize, name: &str) -
     Ok(())
 }
 
+/// A single snapshot is shared with the spans read in this transaction.
+pub(super) fn active_agents(tx: &Connection) -> Result<Option<BTreeMap<u64, usize>>> {
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT coalesce(json_extract(body, '$.in_flight'), '{}') FROM state WHERE id=1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    raw.map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(Into::into)
+}
+
 impl Journal {
     /// Ordered by dispatch, even for concurrent agents. Legacy journals have
     /// no public spans; never reconstruct them from sensitive call identities.
@@ -141,21 +155,12 @@ impl Journal {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             // A cancelled future may never see a response. The stored
             // reservation is authoritative until the next writer starts.
-            if spans.iter().any(|span| span.status == "running") {
-                let raw: Option<String> = tx
-                    .query_row(
-                        "SELECT coalesce(json_extract(body, '$.in_flight'), '{}')
-                         FROM state WHERE id=1",
-                        [],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                if let Some(raw) = raw {
-                    let active: BTreeMap<u64, usize> = serde_json::from_str(&raw)?;
-                    for span in &mut spans {
-                        if span.status == "running" && !active.contains_key(&span.agent) {
-                            span.status = "interrupted".into();
-                        }
+            if spans.iter().any(|span| span.status == "running")
+                && let Some(active) = active_agents(&tx)?
+            {
+                for span in &mut spans {
+                    if span.status == "running" && !active.contains_key(&span.agent) {
+                        span.status = "interrupted".into();
                     }
                 }
             }

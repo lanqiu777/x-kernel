@@ -22,6 +22,7 @@ const MAX_PREVIEW: usize = 128 * 1024;
 pub struct Preview {
     key: Option<(u64, usize)>,
     text: String,
+    summary: String,
     clipped: bool,
 }
 pub type Feed = watch::Receiver<Preview>;
@@ -34,6 +35,11 @@ impl Preview {
                 key,
                 ..Self::default()
             };
+        }
+        if let Update::ReasoningSummary(fragment) = &event.update {
+            let remaining = 16 * 1024 - self.summary.len();
+            self.summary
+                .push_str(&fragment[..fragment.floor_char_boundary(remaining.min(fragment.len()))]);
         }
         if let Update::Text(fragment) = &event.update
             && !self.clipped
@@ -74,7 +80,7 @@ impl Cursor {
         self.offset = p.text.len();
         self.key = p.key;
         Event::default().data(
-            json!({"type":if reset {"reset"} else {"append"},"text":chunk,"clipped":p.clipped})
+            json!({"type":if reset {"reset"} else {"append"},"text":chunk,"summary":p.summary,"clipped":p.clipped})
                 .to_string(),
         )
     }

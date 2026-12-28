@@ -246,6 +246,7 @@ impl Point {
             .lock()
             .map_err(|_| anyhow::anyhow!("journal unavailable"))?;
         let dst = db.transaction()?;
+        let models = src.table_exists(None, "model_spans")?;
         for agent in self.state.agents.values() {
             // Root turn N is its next dispatch and its superseded public reply.
             // Terminal children never run again, including a cancelled last call.
@@ -257,6 +258,15 @@ impl Point {
                 "agent=? AND turn<?",
                 params![agent.id, limit],
             )?;
+            if models {
+                copy(
+                    src,
+                    &dst,
+                    "model_spans",
+                    "agent=? AND turn<?",
+                    params![agent.id, limit],
+                )?;
+            }
         }
         copy(src, &dst, "events", "seq<=?", [self.event_seq])?;
         if self.span_id > 0 {

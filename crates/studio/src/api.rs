@@ -156,6 +156,19 @@ fn failure_hint(message: &str) -> &'static str {
     }
 }
 
+pub async fn mtrace(State(s): App, Path(id): Path<String>) -> Reply {
+    let (_, active, _) = s.lookup(&id).await?;
+    let mut calls = Journal::reader(&s.path(&id)?)?.mtrace().await?;
+    if active.is_none() {
+        for call in &mut calls {
+            if call.status == "running" {
+                call.status = "interrupted".into();
+            }
+        }
+    }
+    Ok(Json(json!(calls)))
+}
+
 pub async fn trace(State(s): App, Path(id): Path<String>) -> Reply {
     s.lookup(&id).await?;
     let rows = Journal::reader(&s.path(&id)?)?.trace().await?;

@@ -15,7 +15,7 @@ pub use application::Application;
 pub use driver::{ModelDriver, StreamEvent};
 pub use execution::Session;
 pub use hooks::{DriverHooks, Invocation, Operation};
-pub use journal::{Branch, ChatMessage, Durable, Journal, ToolSpan};
+pub use journal::{Branch, ChatMessage, Durable, Journal, ModelSpan, ToolSpan};
 pub use library::Library;
 pub use session::Policy;
 

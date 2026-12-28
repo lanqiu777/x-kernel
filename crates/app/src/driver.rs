@@ -1,3 +1,6 @@
+//! Assemble a role-scoped request, dispatch journaled effects and translate
+//! a model response into exactly one scheduler action.
+mod dispatch;
 use crate::{
     DriverHooks, Invocation, Journal, Library, Operation, Policy, RoleConfig,
     journal::{Site, Step},
@@ -15,6 +18,8 @@ use x_kernel::Event;
 use x_model::{Exchange, Model, Options, Request, Tool, Turn};
 use x_tools::Registry;
 
+/// Live update from a single logical generation. Coordinates match the model
+/// trace and tool timeline. Only committed history is safe to use for replay.
 pub struct StreamEvent {
     pub turn: u64,
     pub agent: x_agent::Id,
@@ -22,6 +27,9 @@ pub struct StreamEvent {
     pub update: x_model::Update,
 }
 
+/// Converts one scheduler step into a bounded sequence of generations and tools.
+/// A child inherits the worker deployment and receives only its role grants.
+/// Host policy and hooks run before an external effect is claimed in SQLite.
 pub struct ModelDriver {
     pub hooks: Arc<DriverHooks>,
     pub journal: Option<Journal>,
@@ -132,18 +140,11 @@ impl ModelDriver {
             };
             let model_call = invocation(Operation::Model);
             self.hooks.before.check(&model_call)?;
+            let mut fresh = false;
             let reply = db
                 .once(step, Site::Model(round), key, async {
-                    model
-                        .generate(&req, &mut |update| {
-                            self.stream.emit(&StreamEvent {
-                                turn: agent.turns,
-                                agent: agent.id,
-                                round,
-                                update,
-                            })
-                        })
-                        .await
+                    fresh = true;
+                    self.generate(db, step, round, model.as_ref(), &req).await
                 })
                 .await?;
             let usage = reply.tokens();
@@ -170,11 +171,16 @@ impl ModelDriver {
                     self.hooks
                         .before
                         .check(&invocation(Operation::Team(call.name.clone())))?;
+                    let span =
+                        fresh.then(|| db.run().tool(step.agent, step.turn, round, &call.name));
                     let team = (round, call.name.clone());
                     req.turns
                         .push(Turn::new(reply, vec![json!({"submitted":true})])?);
                     db.remember(step, Exchange::tools(req.prompt, req.turns)?, Some(team))
                         .await?;
+                    if let Some(span) = span {
+                        span.finish(true, None, None);
+                    }
                     return Ok(Action::Record(
                         serde_json::to_value(accounting)?,
                         Box::new(action),
@@ -201,14 +207,17 @@ impl ModelDriver {
                         },
                         serde_json::to_string(call)?,
                         async {
+                            let span = db.run().tool(step.agent, step.turn, round, &call.name);
                             let raw = if call.name == library::READ {
                                 self.read_skill(&agent, call).await
                             } else {
                                 self.tools
                                     .invoke(&call.name, call.args.clone(), Duration::from_secs(30))
                                     .await
-                            }?;
-                            self.policy.bound(raw)
+                            }
+                            .and_then(|raw| self.policy.bound(raw));
+                            span.finish(raw.is_ok(), None, None);
+                            raw
                         },
                     )
                     .await?;
