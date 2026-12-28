@@ -29,6 +29,37 @@
 
 可通过 `cargo test --locked -p x-studio providers` 在回环网络验证四种协议。构建 `x-studio` 后运行 `python3 scripts/providers.py`，验证命名模型选择、重启解锁、流式测试和密钥隔离。这些测试都不需要线上账户。
 
+## 推理强度和可见内容
+
+一次请求有两个独立的选择。`options.effort` 决定向模型请求哪一档推理。`options.reasoning_summary` 决定是否接收供应商公开的推理说明，默认关闭。无需把推理文本拼接到回答或重新生成一份解释。
+
+例如，下面是使用 DeepSeek 的请求配置片段。模型配置的 `reasoning` 列表需要包含 `high`。若要明确关闭推理，把 `effort` 改为 `none` 并取消展示，同时确认当前部署允许 `none`。省略 `effort` 只会沿用服务默认值。
+
+```json
+{
+  "options": {
+    "stream": true,
+    "effort": "high",
+    "reasoning_summary": true
+  }
+}
+```
+
+| 部署 | 推理控制 | 开启展示后接收的内容 |
+| --- | --- | --- |
+| [DeepSeek Chat](https://api-docs.deepseek.com/guides/thinking_mode/) | `thinking.type` 控制开关，开启后传 `reasoning_effort` | 供应商单独输出的推理文本，可能比摘要长 |
+| [DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/) | `reasoning.effort` | 供应商的推理文本事件或推理输出项中的文本 |
+| [OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning) | `reasoning.effort` | 请求 `reasoning.summary=auto`，只显示 `summary_text` |
+| [Claude Messages](https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking) | 显式开启时使用 `adaptive` 和 `output_config.effort` | 设置 `display=summarized` 后返回的摘要。需要显式选择非关闭档位 |
+| [Gemini generateContent](https://ai.google.dev/api/generate-content) | `thinkingLevel`，支持关闭的预算型模型使用 `thinkingBudget=0` | 设置 `includeThoughts=true` 后标有 `thought` 的文本 |
+| 其他 Chat Completions | `reasoning_effort` | 不存在统一的摘要格式，开启展示会在请求前报错 |
+
+实际可选档位由部署决定。部分模型不能关闭推理，即使打开了摘要，简单请求也可能没有可展示内容。模型没有公开的内部状态不会从 token 数量、签名或加密记录中推测。
+
+[投影逻辑](../../crates/model/src/reasoning.rs) 按供应商和协议筛选字段。流式应用订阅 `Update::ReasoningSummary`，最终结果读取 `Reply::reasoning_summary()`。单次模型调用最多保留 16 KiB 的展示文本，按 UTF-8 边界截断。摘要和回答始终分开，普通 `Protocol::parse` 和 `Decoder::new` 不启用展示。[测试](../../crates/model/tests/reasoning.rs) 覆盖四种协议的流式与非流式响应。
+
+关闭展示不会清除本地历史。为支持工具回放，私有 Journal 仍可能保留完整的供应商原始记录。不要把这些文件当作可分享的诊断日志。
+
 ## 从部署到请求
 
 | 对象 | 负责的决定 | 源码 |
