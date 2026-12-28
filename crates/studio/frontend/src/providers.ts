@@ -45,6 +45,7 @@ export type Spec = {
     stream: boolean
     search: boolean
     effort: string | null
+    reasoning_summary?: boolean
     max_tokens: number | null
     retries: number
   }
@@ -108,6 +109,35 @@ export function normalize(spec: Spec): Spec {
   return {
     name: spec.name.trim(),
     model: { ...model, endpoint: model.endpoint.trim(), model: model.model.trim(), reasoning },
-    options: { ...options, effort },
+    options: reasoningOptions(spec, effort),
   }
+}
+
+export function canSummarize(model: Spec['model'], effort: string | null) {
+  if (effort === 'none') return false
+  switch (model.protocol) {
+    case 'chat':
+      return model.compat.provider === 'deepseek'
+    case 'messages':
+      return Boolean(effort)
+    case 'responses':
+    case 'gemini':
+      return true
+  }
+}
+
+// Clearing the reasoning mode must not leave a hidden request for a summary.
+export function reasoningOptions(spec: Spec, effort: string | null): Spec['options'] {
+  return {
+    ...spec.options,
+    effort,
+    reasoning_summary: Boolean(spec.options.reasoning_summary && canSummarize(spec.model, effort)),
+  }
+}
+
+export function effortLevels(model: Spec['model']) {
+  if (model.compat.provider === 'deepseek') return ['high', 'low', 'max']
+  if (model.protocol === 'messages') return ['high', 'medium', 'low', 'max']
+  if (model.protocol === 'gemini') return ['high', 'medium', 'low', 'minimal']
+  return ['medium', 'low', 'minimal', 'high', 'xhigh']
 }

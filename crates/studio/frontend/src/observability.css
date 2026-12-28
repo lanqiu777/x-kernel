@@ -1,0 +1,282 @@
+.tool-access,
+.tool-access label,
+.trace-id,
+.model-call > summary,
+.reasoning-preview summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tool-access {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  text-align: left;
+  gap: 12px;
+  align-items: baseline;
+}
+.tool-access label {
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: var(--haze);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.tool-access label svg {
+  width: 15px;
+}
+.tool-access select:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.tool-access summary,
+.grant-review summary {
+  cursor: pointer;
+  line-height: 1.8;
+}
+.tool-access > div {
+  min-width: 0;
+  flex: 1;
+}
+.tool-access small {
+  display: block;
+}
+.access-error {
+  color: var(--red);
+}
+.tool-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+.tool-tags code {
+  background: var(--surface);
+  color: var(--ink);
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.reasoning-fields {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.reasoning-fields .feature-list {
+  gap: 6px 12px;
+}
+.reasoning-fields .feature-list label:has(input:disabled) {
+  color: var(--muted);
+}
+.reasoning-preview {
+  margin: 8px 0 18px;
+  border-left: 3px solid var(--accent);
+  border-radius: 2px 10px 10px 2px;
+  padding: 9px 14px;
+  font-size: 13px;
+  background: var(--haze);
+  color: var(--ink);
+}
+.reasoning-preview summary {
+  color: var(--accent);
+  font-weight: 550;
+  flex-wrap: wrap;
+  cursor: pointer;
+}
+.reasoning-preview small {
+  font-weight: 400;
+}
+.reasoning-preview p {
+  margin: 8px 0 2px;
+  padding-right: 5px;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 32dvh;
+  overflow-y: auto;
+}
+.reasoning-preview svg:last-child {
+  margin-left: auto;
+}
+.reasoning-preview svg,
+.model-call summary svg {
+  width: 16px;
+  height: 16px;
+}
+:is(.reasoning-preview, .model-call) > summary::-webkit-details-marker {
+  display: none;
+}
+:is(.reasoning-preview, .model-call)[open] > summary svg:last-child {
+  transform: rotate(90deg);
+}
+.grant-review {
+  flex: none;
+  margin: 0 var(--gutter);
+  font-size: 13px;
+  max-height: 24dvh;
+  overflow: auto;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.grant-review button {
+  padding: 4px 8px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.inspector header.between button {
+  white-space: nowrap;
+}
+dialog .inspector {
+  width: min(566px, 100vw);
+}
+.inspector .model-records {
+  padding-top: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.model-records dl {
+  background: var(--surface);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 13px 16px;
+  margin: 0 0 6px;
+  border-radius: 12px;
+}
+.model-records dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.model-records dd {
+  margin: 3px 0 0;
+  font-size: 15px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.model-call {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin: 12px 0;
+  --tone: var(--accent);
+}
+.model-call[data-state='completed'] {
+  --tone: var(--green);
+}
+.model-call[data-state='failed'] {
+  --tone: var(--red);
+}
+.model-call[data-state='interrupted'] {
+  --tone: #cc8421;
+}
+.model-call > summary {
+  cursor: pointer;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.model-call > summary:hover {
+  background: var(--surface);
+}
+.model-call > summary::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.model-call > summary div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.model-call > summary strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-call > summary div:nth-child(2) {
+  text-align: right;
+  margin-left: auto;
+  flex: none;
+}
+.model-call > summary span {
+  color: var(--tone);
+}
+.call-detail {
+  display: grid;
+  padding: 12px 16px;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.call-detail dl {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.call-detail dd {
+  font-size: 13px;
+}
+.call-detail .tool-tags,
+.call-detail .reasoning-preview {
+  margin: 0;
+}
+.trace-id {
+  font-size: 11px;
+}
+.trace-id small {
+  flex: none;
+}
+.trace-id .copy {
+  margin-left: auto;
+  padding: 4px;
+}
+.trace-id .copy svg {
+  width: 15px;
+}
+@media (max-width: 535px) {
+  .inspector header.between button {
+    font-size: 12px;
+    padding: 8px 5px;
+  }
+  .inspector header.between button:not(.icon) svg {
+    display: none;
+  }
+  .model-records > dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .model-call > summary {
+    padding: 10px 8px;
+    gap: 6px;
+  }
+  .call-detail {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 410px) {
+  .top {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+  .top button {
+    padding-inline: 6px;
+  }
+  .top .status {
+    display: none;
+  }
+  .tool-access {
+    gap: 6px;
+  }
+  .tool-access label {
+    gap: 4px;
+  }
+  .tool-access summary {
+    font-size: 11px;
+  }
+}

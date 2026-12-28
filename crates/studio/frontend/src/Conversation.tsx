@@ -1,3 +1,5 @@
+import { recentCalls, type ModelCall } from './modelTrace'
+import { ReasoningPreview } from './ReasoningPreview'
 import { useEffect, useRef } from 'react'
 import { Article, CopyButton } from './Article'
 import { Mark } from './Sidebar'
@@ -7,15 +9,19 @@ import { GitFork, Radio } from 'lucide-react'
 
 export function Conversation({
   detail,
+  calls,
   branch,
   busy,
 }: {
+  calls?: ModelCall[]
   detail: Detail
   branch: (answer: number) => void
   busy: boolean
 }) {
   const active = !terminal(detail.status) && detail.status !== 'offline'
   const live = useLive(detail.id, active)
+  const latest = !active && calls && recentCalls(calls, 1)[0]
+
   let answers = 0
   const rows = detail.messages.map((message) => ({
     ...message,
@@ -26,7 +32,7 @@ export function Conversation({
   useEffect(() => {
     const node = feed.current!
     if (pinned.current) node.scrollTop = node.scrollHeight
-  }, [detail.messages, live.text])
+  }, [detail.messages, live.text, live.summary, latest && latest.summary])
   return (
     <div
       className="feed"
@@ -64,6 +70,15 @@ export function Conversation({
             )}
           </article>
         ))}
+        {latest && latest.summary && (
+          <ReasoningPreview
+            text={latest.summary}
+            caption={'主 Agent · 回合 ' + (latest.turn + 1) + ' / 轮次 ' + (latest.round + 1)}
+          />
+        )}
+        {active && live.summary && (
+          <ReasoningPreview text={live.summary} caption="主 Agent · 实时预览" />
+        )}
         {active && live.text && (
           <div>
             <div className="preview-title">
@@ -74,7 +89,7 @@ export function Conversation({
           </div>
         )}
         {active && live.retrying && <p className="working">正在重连预览，仍会刷新已保存的消息。</p>}
-        {detail.status === 'running' && !live.text && !live.retrying && (
+        {detail.status === 'running' && !live.text && !live.retrying && !live.summary && (
           <p className="working" role="status">
             <i />
             正在处理任务…

@@ -4,6 +4,7 @@ import { labels, recipients, type Command, type Detail } from './domain'
 
 type Props = {
   binding: ReactNode
+  grants: ReactNode
   model: string
   detail?: Detail
   target: number
@@ -19,6 +20,7 @@ type Props = {
 export function Composer({
   model,
   binding,
+  grants,
   detail,
   target,
   setTarget,
@@ -127,6 +129,7 @@ export function Composer({
               <ArrowUp />
             </button>
           </div>
+          {!detail && grants}
         </form>
       ) : status === 'offline' ? (
         <button className="primary" disabled={disabled} onClick={() => run({ action: 'restore' })}>

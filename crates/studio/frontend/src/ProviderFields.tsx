@@ -1,3 +1,4 @@
+import { ReasoningFields } from './ReasoningFields'
 import {
   protocolNames,
   protocols,
@@ -108,26 +109,11 @@ export function ProviderFields({ spec, change, locked }: Props) {
           </label>
         )}
       </div>
+      <small>工具调用表示模型支持此能力。请在新会话的输入框下方选择要授权的工具。</small>
+      <ReasoningFields spec={spec} set={set} />
       <details>
-        <summary>推理、输出与兼容性</summary>
+        <summary>输出与兼容性</summary>
         <div className="field-grid">
-          <label>
-            推理强度
-            <input
-              list="efforts"
-              value={options.effort || ''}
-              placeholder="服务默认"
-              onChange={(e) => set({ effort: e.target.value || null })}
-            />
-            <datalist id="efforts">
-              {(model.reasoning.length
-                ? model.reasoning
-                : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-              ).map((v) => (
-                <option value={v} key={v} />
-              ))}
-            </datalist>
-          </label>
           <label>
             最大输出 tokens
             <input
@@ -154,7 +140,7 @@ export function ProviderFields({ spec, change, locked }: Props) {
             </select>
           </label>
         </div>
-        <small>请按模型能力填写强度。联网搜索会禁用重试，可能产生额外费用。</small>
+        <small>联网搜索会禁用重试，可能产生额外费用。</small>
         <div className="feature-list">
           {chat && (
             <>

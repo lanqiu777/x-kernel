@@ -1,3 +1,4 @@
+import type { ToolMode } from './toolModes'
 export const labels = {
   ready: '就绪',
   running: '运行中',
@@ -21,8 +22,9 @@ export type ToolSpan = {
   started_ms: number
   finished_ms: number | null
 }
-export type Binding = { provider: string; workspace: string }
+export type Binding = { provider: string; workspace: string; tool_mode?: ToolMode }
 export type Summary = {
+  tool_mode?: ToolMode
   lead?: string | null
   workspace?: string
   provider?: string

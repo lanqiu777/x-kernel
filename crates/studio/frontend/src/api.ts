@@ -1,3 +1,5 @@
+import type { ToolSetup } from './toolModes'
+import type { ModelCall } from './modelTrace'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Binding, Command, Detail, Page, Summary, ToolSpan, Trace } from './domain'
 
@@ -50,13 +52,14 @@ export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean, bi
     queryKey: ['sessions'],
     refetchInterval: 5000,
     queryFn: ({ signal }) =>
-      request<{
-        model: string
-        sessions: Summary[]
-        workspaces: string[]
-        setup?: boolean
-        session_tools?: boolean
-      }>('sessions', signal),
+      request<
+        ToolSetup & {
+          model: string
+          sessions: Summary[]
+          workspaces: string[]
+          setup?: boolean
+        }
+      >('sessions', signal),
   })
   const detail = useQuery({
     queryKey: ['session', id],
@@ -76,6 +79,13 @@ export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean, bi
     queryFn: ({ signal }) => request<ToolSpan[]>(path + '/tools', signal),
     refetchInterval: detail.data?.status === 'running' ? 750 : 3500,
   })
+  const calls = useQuery({
+    queryKey: ['mtrace', id, detail.data?.updated, detail.data?.status],
+    enabled: !!id && !!detail.data,
+    queryFn: ({ signal }) => request<ModelCall[]>(path + '/mtrace', signal),
+    // Keep the inspector live, fetch a final snapshot after stream closure.
+    refetchInterval: toolsOpen && detail.data?.status === 'running' ? 1000 : false,
+  })
   const fork = useMutation({
     mutationFn: (body: { answer: number; name: string }) =>
       request<{ id: string }>(path + '/fork', undefined, body),
@@ -86,16 +96,18 @@ export function useStudio(id: string, traceOpen: boolean, toolsOpen: boolean, bi
   const mutation = useMutation({
     mutationFn: (cmd: Command) => {
       if (!id && cmd.action !== 'send') throw Error('请先选择会话。')
-      const body = !id && cmd.action === 'send' ? { text: cmd.text, ...binding } : cmd
+      const modes = list.data?.tool_modes
+      const tool_mode = modes?.includes(binding.tool_mode ?? 'auto') ? binding.tool_mode : modes?.[0]
+      const body = !id && cmd.action === 'send' ? { text: cmd.text, ...binding, tool_mode } : cmd
       return request<{ id: string }>(id ? path : 'sessions', undefined, body)
     },
     onSuccess: ({ id }) => {
-      for (const key of [['sessions'], ['session', id], ['trace', id]]) {
+      for (const key of [['sessions'], ['session', id], ['trace', id], ['mtrace', id]]) {
         void client.invalidateQueries({ queryKey: key })
       }
     },
   })
-  return { list, detail, trace, tools, fork, mutation }
+  return { list, detail, trace, tools, calls, fork, mutation }
 }
 
 export function useManual() {

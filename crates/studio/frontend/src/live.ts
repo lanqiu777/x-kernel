@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { openStream } from './api'
 
-export type Frame = { type: 'append' | 'reset'; text: string; clipped: boolean } | { type: 'end' }
+export type Frame =
+  { type: 'append' | 'reset'; text: string; clipped: boolean; summary?: string } | { type: 'end' }
 
 // Each server event contains one JSON data line. Keep incomplete lines across
 // reads, including split UTF-8 characters handled by TextDecoderStream.
@@ -17,7 +18,7 @@ export class Decoder {
 
 export function useLive(id: string, active: boolean) {
   const query = useQueryClient()
-  const [preview, set] = useState({ text: '', clipped: false, retrying: false })
+  const [preview, set] = useState({ text: '', summary: '', clipped: false, retrying: false })
   useEffect(() => {
     if (!active) return
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -29,6 +30,7 @@ export function useLive(id: string, active: boolean) {
         if (!res.ok || !res.body) throw Error('disconnected')
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
         let text = ''
+        let summary = ''
         const decoder = new Decoder()
         for (;;) {
           const chunk = await reader.read()
@@ -38,13 +40,15 @@ export function useLive(id: string, active: boolean) {
             if (event.type === 'end') return
             text = event.type === 'reset' ? event.text : text + event.text
             delay = 500
-            set({ text, clipped: event.clipped, retrying: false })
+            // Summary frames carry the complete current provider summary.
+            summary = event.summary ?? (event.type === 'reset' ? '' : summary)
+            set({ text, summary, clipped: event.clipped, retrying: false })
           }
         }
         throw Error('disconnected')
       } catch {
         if (!abort.signal.aborted) {
-          set({ text: '', clipped: false, retrying: true })
+          set({ text: '', summary: '', clipped: false, retrying: true })
           timer = setTimeout(listen, delay)
           delay = Math.min(8000, delay * 2)
         }
@@ -52,6 +56,7 @@ export function useLive(id: string, active: boolean) {
         if (!abort.signal.aborted) {
           void query.invalidateQueries({ queryKey: ['session', id] })
           void query.invalidateQueries({ queryKey: ['tools', id] })
+          void query.invalidateQueries({ queryKey: ['mtrace', id] })
           void query.invalidateQueries({ queryKey: ['sessions'] })
         }
       }
@@ -60,7 +65,7 @@ export function useLive(id: string, active: boolean) {
     return () => {
       abort.abort()
       clearTimeout(timer)
-      set({ text: '', clipped: false, retrying: false })
+      set({ text: '', summary: '', clipped: false, retrying: false })
     }
   }, [active, id, query])
   return preview

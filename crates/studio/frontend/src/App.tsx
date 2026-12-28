@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Wrench, Activity, Users, Moon, Network, PanelLeft, Sun, ChevronRight } from 'lucide-react'
+import { Wrench, Activity, Cpu, Users, Moon, Network, PanelLeft, Sun, ChevronRight } from 'lucide-react'
 import { useCatalog, useStudio } from './api'
 import { Manual } from './Article'
 import { Bindings } from './Bindings'
 import { Providers } from './ProviderSettings'
 import { Cooperation } from './SessionCollaboration'
+import { ToolAccess } from './ToolAccess'
+import { accessPlan, type ToolMode } from './toolModes'
 import { Composer } from './Composer'
 import { Conversation } from './Conversation'
 import { labels, recipients, type Command } from './domain'
@@ -42,12 +44,13 @@ export function App() {
   const search = useRef<HTMLInputElement>(null)
   const [point, setPoint] = useState<number | null>(null)
   const [binding, bind] = useState({ provider: 'default', workspace: 'default' })
+  const [mode, setMode] = useState<ToolMode>('auto')
   const catalog = useCatalog()
-  const { list, detail, trace, tools, fork, mutation } = useStudio(
+  const { list, detail, trace, tools, calls, fork, mutation } = useStudio(
     id,
     panel === 'trace',
-    panel === 'tools',
-    binding,
+    panel === 'tools' || panel === 'models',
+    { ...binding, tool_mode: mode },
   )
   const current = detail.data
   const busy = mutation.isPending || fork.isPending
@@ -60,6 +63,9 @@ export function App() {
   const config = providers.find((p) => p.id === selected)
   const model = current?.model || config?.model.model || baseModel
   const needsConfig = selected === 'default' ? setup : !config?.ready
+  const grants = !id && list.data?.tool_modes && !needsConfig ? list.data : null
+  const conflict = grants ? accessPlan(grants, mode, config).conflict : ''
+  const active = current && ['running', 'paused', 'waiting', 'ready', 'joining'].includes(current.status)
   const settings = () => {
     if (narrow) setNav(false)
     show('providers')
@@ -150,7 +156,12 @@ export function App() {
       detail={current}
       text={drafts[draftKey] || ''}
       edit={edit}
-      disabled={!online || busy || detail.isError || needsConfig}
+      disabled={!online || busy || detail.isError || (!active && needsConfig) || !!conflict}
+      grants={
+        grants && (
+          <ToolAccess disabled={busy} setup={grants} mode={mode} change={setMode} config={config} />
+        )
+      }
       binding={
         <Bindings
           value={binding}
@@ -211,6 +222,10 @@ export function App() {
               <button aria-label="工具调用" onClick={() => show('tools')}>
                 <Wrench />
                 <span>工具</span>
+              </button>
+              <button aria-label="模型请求" title="模型请求" onClick={() => show('models')}>
+                <Cpu />
+                <span>模型</span>
               </button>
               <button aria-label="运行事件" onClick={() => show('trace')}>
                 <Activity /> <span>事件</span>
@@ -281,6 +296,7 @@ export function App() {
             <Branches detail={current} items={list.data?.sessions || []} choose={choose} busy={busy} />
             <Conversation
               key={id}
+              calls={calls.data}
               detail={current}
               busy={busy}
               branch={(n) => {
@@ -359,6 +375,8 @@ export function App() {
               change={show}
               detail={current}
               close={close}
+              calls={calls.data}
+              callsError={calls.error}
               tools={tools.data}
               toolsError={tools.error}
               events={trace.data}

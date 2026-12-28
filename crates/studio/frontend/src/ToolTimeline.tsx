@@ -13,13 +13,14 @@ const clock = new Intl.DateTimeFormat('zh-CN', {
 })
 
 type Props = {
+  hint?: string
   agents: Agent[]
   selected: number | null
   select: (agent: number | null) => void
   calls: ToolSpan[]
 }
 
-export function ToolTimeline({ agents, selected, select, calls }: Props) {
+export function ToolTimeline({ hint, agents, selected, select, calls }: Props) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [recent, setRecent] = useState(false)
@@ -38,7 +39,7 @@ export function ToolTimeline({ agents, selected, select, calls }: Props) {
       <div className="inspect-note">
         <Wrench />
         <p>暂无调用记录</p>
-        <small>这里会显示工具、技能与团队动作。</small>
+        <small>{hint ?? '这里会显示工具、技能与团队动作。'}</small>
       </div>
     )
   return (
