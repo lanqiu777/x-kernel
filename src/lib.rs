@@ -1,20 +1,63 @@
-//! Small Tokio plugin kernel. See examples/shared.rs for a complete application.
+//! Compose typed services and scope their lifetimes to a Tokio host.
+//!
+//! Choose [`Kernel`] for whole-graph updates or [`LiveHost`] for incremental
+//! updates. Each [`Plugin`] declares its dependencies in a [`Manifest`]. During
+//! installation, use [`Context`] for services and its [`Scope`] to own tasks,
+//! subscriptions and cleanup. Explicit shutdown waits for cleanup to finish.
+//!
+//! # Install a service and use it from a child scope
+//!
+//! ```
+//! use x_kernel::{Context, Kernel, Manifest, Plugin, Result, async_trait};
+//!
+//! struct Config;
+//! struct Limit(usize);
+//!
+//! #[async_trait]
+//! impl Plugin for Config {
+//!     fn manifest(&self) -> Manifest {
+//!         Manifest::new("config").provides::<Limit>()
+//!     }
+//!
+//!     async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
+//!         ctx.provide(Limit(8))
+//!     }
+//! }
+//!
+//! # #[tokio::main]
+//! # async fn main() -> Result<()> {
+//! let mut kernel = Kernel::default();
+//! kernel.replace(vec![Box::new(Config)]).await?;
+//! let generation = kernel.current().unwrap();
+//! let request = generation.fork()?;
+//! request.provide(Limit(2))?;
+//! assert_eq!(request.service::<Limit>()?.0, 2);
+//! assert_eq!(generation.service::<Limit>()?.0, 8);
+//! kernel.shutdown().await?;
+//! assert!(request.is_closed());
+//! # Ok(())
+//! # }
+//! ```
+#![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
 mod catalog;
 mod event;
+mod generation;
 mod live;
+mod resolver;
 mod scope;
 pub use anyhow::Result;
-use anyhow::{Context as _, anyhow, bail, ensure};
+use anyhow::{anyhow, ensure};
 pub use async_trait::async_trait;
 pub use catalog::Catalog;
 pub use event::{Event, Hook};
+pub use generation::{Generation, Kernel};
 pub use live::{CommittedCleanupError, LiveHost, PluginStatus};
 pub use scope::Scope;
 use std::{
     any::{Any, TypeId, type_name},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::Arc,
 };
 
@@ -34,14 +77,18 @@ impl Key {
     }
 }
 
+/// Installation contract. Each service type must have a single provider.
+/// Use distinct wrapper types or a named registry for multiple instances.
 #[derive(Clone, Debug)]
 pub struct Manifest {
+    /// Stable, unique plugin identifier within a host.
     pub name: String,
     requires: Vec<Key>,
     optional: Vec<Key>,
     provides: Vec<Key>,
 }
 impl Manifest {
+    /// Begin a declaration with no inputs or exports.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -50,6 +97,7 @@ impl Manifest {
             provides: vec![],
         }
     }
+    /// Require an export before this plugin can activate.
     pub fn requires<T: Send + Sync + 'static>(mut self) -> Self {
         self.requires.push(Key::of::<T>());
         self
@@ -67,15 +115,20 @@ impl Manifest {
             .filter_map(|k| registry.get(&k.id).map(|v| (k.id, v.clone())))
             .collect()
     }
+    /// Promise an export that [`Plugin::install`] must register exactly once.
     pub fn provides<T: Send + Sync + 'static>(mut self) -> Self {
         self.provides.push(Key::of::<T>());
         self
     }
 }
 
+/// A linked plugin installed into a fresh scope on each activation.
 #[async_trait]
 pub trait Plugin: Send + Sync {
+    /// Describe dependencies without acquiring resources or performing I/O.
     fn manifest(&self) -> Manifest;
+    /// Register exports and attach resources to [`Context::scope`]. On error,
+    /// the host closes the candidate scope and keeps the prior graph.
     async fn install(&self, ctx: &mut Context<'_>) -> Result<()>;
 }
 
@@ -95,9 +148,11 @@ pub struct Context<'a> {
     scope: Scope,
 }
 impl Context<'_> {
+    /// Access the lifetime shared by this installation and its child scopes.
     pub fn scope(&self) -> &Scope {
         &self.scope
     }
+    /// Publish a declared export in the candidate registry and this scope.
     pub fn provide<T: Send + Sync + 'static>(&mut self, value: T) -> Result<()> {
         let key = Key::of::<T>();
         ensure!(
@@ -128,6 +183,7 @@ impl Context<'_> {
             .then(|| get(self.services))
             .transpose()
     }
+    /// Resolve a required input declared by [`Manifest::requires`].
     pub fn require<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         let key = Key::of::<T>();
         ensure!(
@@ -136,87 +192,6 @@ impl Context<'_> {
             key.name
         );
         get(self.services)
-    }
-}
-
-/// An immutable set of installed services with its own lifetime.
-pub struct Generation {
-    services: Registry,
-    scope: Scope,
-    order: Vec<String>,
-}
-impl Generation {
-    pub fn service<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
-        ensure!(!self.scope.is_closed(), "generation closed");
-        get(&self.services)
-    }
-    pub fn fork(&self) -> Result<Scope> {
-        self.scope.fork_with(self.services.clone())
-    }
-    pub fn order(&self) -> &[String] {
-        &self.order
-    }
-    pub async fn shutdown(&self) -> Result<()> {
-        self.scope.close().await
-    }
-}
-
-// Schedule rollback if an install future is abandoned or panics.
-impl Drop for Generation {
-    fn drop(&mut self) {
-        if !self.scope.is_closed()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            let scope = self.scope.clone();
-            let services = std::mem::take(&mut self.services);
-            runtime.spawn(async move {
-                let _ = scope.close().await;
-                drop(services);
-            });
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct Kernel {
-    current: Option<Generation>,
-}
-impl Kernel {
-    pub fn current(&self) -> Option<&Generation> {
-        self.current.as_ref()
-    }
-
-    /// Install into a private generation. The caller owns the retired generation
-    /// and should shut it down only once existing users have finished.
-    pub async fn replace(&mut self, plugins: Vec<Box<dyn Plugin>>) -> Result<Option<Generation>> {
-        let specs: Vec<_> = plugins.iter().map(|p| p.manifest()).collect();
-        let plan = resolve(&specs, false)?;
-        let mut next = Generation {
-            services: Registry::new(),
-            scope: Scope::default(),
-            order: vec![],
-        };
-        for i in plan {
-            let m = &specs[i];
-            let scope = next.scope.fork_with(m.inputs(&next.services))?;
-            let result = install_checked(plugins[i].as_ref(), m, &mut next.services, scope).await;
-            if let Err(e) = result {
-                let error = Err(e).with_context(|| format!("install {}", m.name));
-                if let Err(cleanup) = next.shutdown().await {
-                    return error.context(format!("rollback failed: {cleanup:#}"));
-                }
-                return error;
-            }
-            next.order.push(m.name.clone());
-        }
-        Ok(self.current.replace(next))
-    }
-
-    pub async fn shutdown(&mut self) -> Result<()> {
-        if let Some(current) = self.current.take() {
-            current.shutdown().await?;
-        }
-        Ok(())
     }
 }
 
@@ -241,55 +216,4 @@ async fn install_checked(
         );
     }
     Ok(())
-}
-
-/// Stable topological sort with complete preflight before side effects.
-fn resolve(specs: &[Manifest], allow_missing: bool) -> Result<Vec<usize>> {
-    let mut names = HashSet::new();
-    let mut providers = HashMap::new();
-    for m in specs {
-        ensure!(!m.name.trim().is_empty(), "empty plugin name");
-        ensure!(names.insert(&m.name), "duplicate plugin {}", m.name);
-        for key in &m.provides {
-            if let Some(other) = providers.insert(key, &m.name) {
-                bail!(
-                    "duplicate service {} from {} and {}",
-                    key.name,
-                    other,
-                    m.name
-                );
-            }
-        }
-    }
-    for m in specs {
-        for key in &m.requires {
-            ensure!(
-                allow_missing || providers.contains_key(key),
-                "{} requires missing service {}",
-                m.name,
-                key.name
-            );
-        }
-    }
-    let mut ready = HashSet::new();
-    let mut pending: Vec<usize> = (0..specs.len()).collect();
-    let mut order = vec![];
-    while !pending.is_empty() {
-        let Some(pos) = pending.iter().position(|&i| {
-            specs[i]
-                .requires
-                .iter()
-                .chain(&specs[i].optional)
-                .all(|k| !providers.contains_key(k) || ready.contains(k))
-        }) else {
-            bail!(
-                "dependency cycle blocks {:?}",
-                pending.iter().map(|&i| &specs[i].name).collect::<Vec<_>>()
-            )
-        };
-        let i = pending.remove(pos);
-        ready.extend(specs[i].provides.iter().copied());
-        order.push(i);
-    }
-    Ok(order)
 }

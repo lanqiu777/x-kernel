@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 type Factory<C> = Box<dyn Fn(&C) -> Result<Box<dyn Plugin>> + Send + Sync>;
 
+/// Named factories that translate host-specific configuration into plugins.
 pub struct Catalog<C> {
     factories: BTreeMap<String, Factory<C>>,
 }
@@ -18,6 +19,7 @@ impl<C> Default for Catalog<C> {
 }
 
 impl<C> Catalog<C> {
+    /// Reserve a unique, nonblank key for a configuration factory.
     pub fn register(
         &mut self,
         key: impl Into<String>,
@@ -32,10 +34,12 @@ impl<C> Catalog<C> {
         Ok(())
     }
 
+    /// Iterate over available factory names in sorted order.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.factories.keys().map(String::as_str)
     }
 
+    /// Build the requested plugins and pass them to [`Kernel::replace`].
     /// Factories must be side-effect free. Acquire resources only in install.
     pub async fn mount(
         &self,

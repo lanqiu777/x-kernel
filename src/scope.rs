@@ -55,6 +55,8 @@ impl Default for Scope {
 }
 
 impl Scope {
+    /// Create a root. Its tasks share one shutdown grace period after children
+    /// close. Each child inherits the duration and receives its own deadline.
     pub fn new(grace: Duration) -> Self {
         Self::create(None, grace, Registry::new())
     }
@@ -80,6 +82,8 @@ impl Scope {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Report cancellation, including during cleanup. Await [`Self::close`]
+    /// to observe completion and any errors.
     pub fn is_closed(&self) -> bool {
         self.0.token.is_cancelled()
     }
@@ -92,6 +96,7 @@ impl Scope {
             .ok_or_else(|| anyhow!("scope is closed"))?))
     }
 
+    /// Attach a child that inherits cancellation and can shadow local services.
     pub fn fork(&self) -> Result<Self> {
         self.fork_with(Registry::new())
     }
@@ -185,6 +190,8 @@ impl Scope {
         })
     }
 
+    /// Schedule asynchronous cleanup after tasks finish. Actions run once
+    /// in reverse registration order, including after an earlier error.
     pub fn defer<F, Fut>(&self, f: F) -> Result<()>
     where
         F: FnOnce() -> Fut + Send + 'static,

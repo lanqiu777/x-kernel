@@ -1,6 +1,6 @@
 //! Incremental installation for plugins linked into the process.
 //! Updates require exclusive access. Reused plugins keep their original scopes.
-use crate::{Manifest, Plugin, Registry, Result, Scope, get, install_checked, resolve};
+use crate::{Manifest, Plugin, Registry, Result, Scope, get, install_checked, resolver::resolve};
 use anyhow::{Context, ensure};
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -19,10 +19,17 @@ impl fmt::Display for CommittedCleanupError {
 }
 impl std::error::Error for CommittedCleanupError {}
 
+/// Current activation state of a known definition in a [`LiveHost`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PluginStatus {
+    /// Explicitly disabled, keeping its definition available for later use.
     Disabled,
-    Pending { missing: Vec<&'static str> },
+    /// Enabled, awaiting required inputs.
+    Pending {
+        /// Type names of missing direct requirements in declaration order.
+        missing: Vec<&'static str>,
+    },
+    /// Installed and included in the published graph.
     Active,
 }
 
@@ -108,12 +115,15 @@ pub struct LiveHost {
 }
 
 impl LiveHost {
+    /// Read a typed export from the active graph.
     pub fn service<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         get(&self.services)
     }
+    /// Inspect active plugin names in dependency order.
     pub fn order(&self) -> &[String] {
         &self.order
     }
+    /// Inspect any definition, returning [`None`] for an unknown name.
     pub fn status(&self, name: &str) -> Option<PluginStatus> {
         let def = self.definitions.iter().find(|d| d.manifest.name == name)?;
         Some(if !def.enabled {
@@ -137,6 +147,7 @@ impl LiveHost {
             .position(|d| d.manifest.name == name)
             .with_context(|| format!("unknown plugin {name}"))
     }
+    /// Add an enabled definition and activate any newly satisfied consumers.
     pub async fn install(&mut self, plugin: Box<dyn Plugin>) -> Result<()> {
         let mut next = self.definitions.clone();
         next.push(Definition::new(plugin));
@@ -151,9 +162,11 @@ impl LiveHost {
         next[index] = updated;
         self.apply(next).await
     }
+    /// Retire this instance and park consumers that require its exports.
     pub async fn disable(&mut self, name: &str) -> Result<()> {
         self.set_enabled(name, false).await
     }
+    /// Allow the definition to activate once its requirements are available.
     pub async fn enable(&mut self, name: &str) -> Result<()> {
         self.set_enabled(name, true).await
     }
@@ -162,11 +175,13 @@ impl LiveHost {
         next[self.index(name)?].enabled = enabled;
         self.apply(next).await
     }
+    /// Remove a definition and recompute consumers of its exports.
     pub async fn uninstall(&mut self, name: &str) -> Result<()> {
         let mut next = self.definitions.clone();
         next.remove(self.index(name)?);
         self.apply(next).await
     }
+    /// Clear all definitions and retire active plugins in reverse order.
     pub async fn shutdown(&mut self) -> Result<()> {
         self.apply(Vec::new()).await
     }
