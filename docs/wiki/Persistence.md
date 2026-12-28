@@ -49,6 +49,34 @@ flowchart TD
 
 显示层过滤的是数据来源。模型主动写进最终回答的内容仍对用户可见，私有数据库也未加密。
 
+## 从本机日志到 OpenTelemetry
+
+追查一次模型请求时，先核对本地 Journal 的调用是否已经结算，再看导出的耗时和错误。导出的跟踪会受采样、批队列和网络影响，不能单独据此判断某个工具是否执行过。
+
+默认不联网导出。只需要本地应用事件时，在前台运行 `X_KERNEL_LOG=info ./x-studio --demo`。结构化事件以 JSON 行写入标准错误流，终端还会显示普通启动提示。后台模式没有持久化的标准错误日志。
+
+已有接收 OTLP/HTTP JSON 的 Collector 时，可以同时开启本地输出和远端观测。
+
+```sh
+X_KERNEL_LOG=info \
+X_KERNEL_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+./x-studio --demo
+```
+
+发送一条演示任务，待主 Agent 和两个成员完成后正常退出。在 Collector 中按 `service.name=x-studio` 筛选，使用本地模型事件中的 `trace_id` 和 `span_id` 对照跟踪记录。命令行应用使用 `x-app`。同一长期会话的不同执行可以拥有不同的跟踪 ID。
+
+| 信号 | 适合回答的问题 | 主要字段 |
+| --- | --- | --- |
+| 跟踪 | 哪个 Agent 的哪一轮花了时间 | 根 `invoke_agent`，模型 `chat` 和工具 `execute_tool`，以及 `gen_ai.agent.id`、`x_kernel.turn`、`x_kernel.round` |
+| 应用日志 | 请求成功、失败还是中断 | 事件名、级别、调用耗时和关联 ID。调用没有正常结算时，记录 `operation.cancelled` |
+| 指标 | 慢请求集中在哪种模型或工具 | `gen_ai.client.operation.duration` 与 `x_kernel.tool.duration` 以秒为单位，`gen_ai.client.token.usage` 分别统计输入和输出。缺失用量不会被计为零 |
+
+[执行上下文](../../crates/telemetry/src/spans.rs) 显式传递父级上下文，避免不同异步任务共享线程时串线。调用位置和跟踪 ID 不用作指标标签。[日志门面](../../crates/telemetry/src/logs.rs) 仅接收 `x_kernel` 目标的固定事件名。模型名、工具名、供应商、用量和时序可被导出，请勿在名称中填写私密数据。该通道不收集提示词、模型正文、推理文本、工具参数、工具结果或原始异常。
+
+[导出器](../../crates/telemetry/src/export.rs) 在基础 URL 后追加 `/v1/traces`、`/v1/logs` 和 `/v1/metrics`。回环地址可用 HTTP，其他地址要求 HTTPS。地址不能带账号、查询参数或片段。不跟随重定向，不继承模型凭据或其他 OTLP 目的地的认证头。需要鉴权、转发或重试时，建议由本机 Collector 负责。SDK 使用后台批处理和周期指标读取，退出时尝试刷新，进程被强制终止时可能丢失末批记录。
+
+运行 `cargo test --locked -p x-telemetry` 可在回环网络验证三个信号的关联、密钥隔离和中断记录。测试不需要安装 Collector 或使用模型密钥。
+
 ## 可重复的故障实验
 
 ```sh

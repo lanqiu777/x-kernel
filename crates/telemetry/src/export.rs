@@ -24,10 +24,12 @@ struct Transport(Client);
 impl HttpClient for Transport {
     async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
         let (parts, body) = request.into_parts();
+        // The model host may inherit OTEL_EXPORTER_OTLP_HEADERS for a
+        // different destination. Never copy those credentials to ours.
         let response = self
             .0
             .post(parts.uri.to_string())
-            .headers(parts.headers)
+            .header("content-type", "application/json")
             .body(body)
             .send()?;
         let mut reply = Response::builder().status(response.status());
@@ -100,16 +102,25 @@ pub(super) fn build(service: &'static str, base: &str) -> Result<Remote> {
         .with_periodic_exporter(exporter!(MetricExporter, "metrics"))
         .build();
     let meter = metrics.meter(SCOPE);
+    // The SDK defaults group short calls together. Use seconds throughout,
+    // covering local tools and slow model streams without high-cardinality IDs.
+    let durations = vec![
+        0.001, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48,
+        40.96, 81.92, 163.84, 327.68,
+    ];
     let latency = meter
         .f64_histogram("gen_ai.client.operation.duration")
+        .with_boundaries(durations.clone())
         .with_unit("s")
         .build();
     let tool_latency = meter
         .f64_histogram("x_kernel.tool.duration")
+        .with_boundaries(durations)
         .with_unit("s")
         .build();
     let tokens = meter
         .u64_histogram("gen_ai.client.token.usage")
+        .with_boundaries((0..=22).map(|n| f64::from(1 << n)).collect())
         .with_unit("{token}")
         .build();
     Ok(Remote {
@@ -122,4 +133,22 @@ pub(super) fn build(service: &'static str, base: &str) -> Result<Remote> {
         tokens,
         tool_latency,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn require_private_or_tls_destination() {
+        for value in [
+            "http://example.org",
+            "https://person:pass@example.org",
+            "http://127.0.0.1:4318/?key=secret",
+            "https://example.org/#fragment",
+        ] {
+            assert!(endpoint(value).is_err());
+        }
+        assert_eq!(endpoint("http://[::1]:4318/").unwrap(), "http://[::1]:4318");
+        assert!(endpoint("https://collector.example.org").is_ok());
+    }
 }

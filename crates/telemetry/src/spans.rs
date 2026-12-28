@@ -48,10 +48,14 @@ impl Run {
         model: &str,
         stream: bool,
     ) -> Call {
+        let provider = match provider {
+            "google" | "gemini" => "gcp.gemini",
+            name => identifier(name),
+        };
         let model = identifier(model);
         let attrs = vec![
             KeyValue::new("gen_ai.operation.name", "chat"),
-            KeyValue::new("gen_ai.provider.name", identifier(provider).to_owned()),
+            KeyValue::new("gen_ai.provider.name", provider.to_owned()),
             KeyValue::new("gen_ai.request.model", model.to_owned()),
             KeyValue::new("gen_ai.request.stream", stream),
         ];
