@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+x-telemetry = { path = "../telemetry" }
+log = "0.4"
 x-kernel.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true

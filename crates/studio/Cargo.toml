@@ -5,6 +5,8 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
+x-telemetry = { path = "../telemetry" }
+log = "0.4"
 x-app = { path = "../app" }
 x-agent.workspace = true
 tokio = { workspace = true, features = ["signal"] }
