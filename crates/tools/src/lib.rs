@@ -1,5 +1,7 @@
 //! Capability allowlist and small, scoped tool registry.
 #![forbid(unsafe_code)]
+mod basic;
+pub use basic::BASIC_TOOLS;
 mod rpc;
 mod schema;
 mod skills;
@@ -150,6 +152,8 @@ impl Plugin for Tools {
     async fn install(&self, ctx: &mut Context<'_>) -> Result<()> {
         let registry = Registry::default();
         registry.permit(self.0.clone());
-        ctx.provide(registry)
+        ctx.provide(registry)?;
+        let registry = ctx.scope().service::<Registry>()?;
+        basic::install(&registry, ctx.scope(), &self.0)
     }
 }

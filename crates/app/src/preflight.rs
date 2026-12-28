@@ -5,6 +5,28 @@ use serde_json::{Value, json};
 use x_model::{Request, Tool};
 
 impl Config {
+    /// Declared root grants, prior to provider negotiation and plugin discovery.
+    /// The model trace records the effective schemas for a particular call.
+    pub fn root_tool_names(&self) -> Vec<String> {
+        let mut names = self.allow.clone();
+        if !self.available_skills.is_empty() {
+            names.push(crate::library::READ.to_owned());
+        }
+        let delegate = self.delegate && self.limits.depth > 0;
+        for &name in crate::team::RESERVED {
+            let enabled = match name {
+                "delegate" => delegate,
+                "spawn" => delegate && self.team,
+                _ => self.team,
+            };
+            if enabled {
+                names.push(name.into());
+            }
+        }
+        names
+    }
+
+    /// Validate role and model capabilities without mounting external services.
     pub fn plan(&self) -> Result<Value> {
         self.policy.validate()?;
         self.limits.validate()?;

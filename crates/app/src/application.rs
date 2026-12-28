@@ -65,6 +65,35 @@ impl Application {
         })
     }
 
+    /// Derive a local assistant from a tool-free recipe. Only a host should
+    /// grant this capability. Team mode has bounded fan-out and no file access.
+    pub fn with_chat_tools(&self, team: bool) -> Result<Self> {
+        let mut config = (*self.config).clone();
+        ensure!(
+            config.allow.is_empty()
+                && config.servers.is_empty()
+                && config.workspace.is_none()
+                && !config.team
+                && !config.delegate
+                && config.roles.is_empty()
+                && config.available_skills.is_empty(),
+            "chat tools require a plain chat profile"
+        );
+        config.allow = x_tools::BASIC_TOOLS.map(str::to_owned).into();
+        config.team = team;
+        config.delegate = team;
+        if team {
+            config.limits.agents = config.limits.agents.min(8);
+            config.limits.depth = config.limits.depth.min(2);
+            config.limits.steps = config.limits.steps.min(48);
+        }
+        config.plan()?;
+        Ok(Self {
+            config: Arc::new(config),
+            ..self.clone()
+        })
+    }
+
     /// Override the two independent credentials without mutating the environment.
     pub fn with_keys(mut self, root: String, worker: String) -> Self {
         self.key = root.into();
