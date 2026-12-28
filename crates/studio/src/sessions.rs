@@ -1,11 +1,13 @@
 //! Session discovery and control. SQLite owns history. This index keeps only
 //! small list entries and the control channels of currently running sessions.
+mod grants;
 use crate::api::{ApiResult, Error};
 use crate::office::{self, Binding, Office};
 use crate::providers::Providers;
 use crate::stream::{self, Feed};
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
+pub use grants::Selection;
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -26,6 +28,7 @@ pub struct Studio {
     pub office: Office,
     pub providers: Providers,
     pub setup: bool,
+    chat: bool,
     pub session_tools: bool,
     pub model: String,
     dir: PathBuf,
@@ -125,6 +128,7 @@ impl Studio {
         apps: BTreeMap<String, Application>,
         dir: PathBuf,
         setup: bool,
+        chat: bool,
         session_tools: bool,
     ) -> Result<Arc<Self>> {
         let mut builder = fs::DirBuilder::new();
@@ -192,6 +196,7 @@ impl Studio {
             providers,
             office,
             setup,
+            chat,
             session_tools,
             model,
             entries: Mutex::new(entries),
@@ -279,7 +284,7 @@ impl Studio {
     pub async fn start<F, Fut>(
         self: &Arc<Self>,
         id: String,
-        selection: Option<(String, String)>,
+        selection: Option<Selection>,
         open: F,
     ) -> ApiResult<()>
     where
@@ -294,38 +299,15 @@ impl Studio {
             )
         })?;
         let existing = self.entries.lock().await.get(&id).map(Entry::summary);
-        let (workspace, provider) = match (&existing, selection) {
-            (Some(row), None) if matches!(row.status, "done" | "offline") => {
-                (row.binding.workspace.clone(), row.binding.provider.clone())
-            }
-            (None, Some(choice)) => choice,
-            _ => return Err(Error(StatusCode::CONFLICT, "会话已在运行或已关闭")),
-        };
-        if self.setup && provider == "default" {
-            return Err(Error(
-                StatusCode::BAD_REQUEST,
-                "请先在模型设置中添加并选择模型",
-            ));
+        if existing
+            .as_ref()
+            .is_some_and(|row| !matches!(row.status, "done" | "offline"))
+        {
+            return Err(Error(StatusCode::CONFLICT, "会话已在运行或已关闭"));
         }
-        let base = self.apps.get(&workspace).ok_or(Error(
-            StatusCode::BAD_REQUEST,
-            "找不到工作区，请检查启动参数 --workspace",
-        ))?;
-        let app = self.providers.apply(base, Some(&provider))?;
-        if self.session_tools && !app.config().model.tools {
-            return Err(Error(
-                StatusCode::BAD_REQUEST,
-                "启用跨会话工具需要支持工具调用的模型",
-            ));
-        }
-        let expected = Binding::new(&app, workspace, provider)?;
-        let binding = self.office.bind(&id, &expected).await?;
-        if binding != expected {
-            return Err(Error(
-                StatusCode::CONFLICT,
-                "会话绑定的模型或工作目录已变化，请用原配置启动或新建会话",
-            ));
-        }
+        let (app, binding, bridge) = self
+            .resolve(&id, selection, existing.as_ref().map(|e| &e.binding))
+            .await?;
         let grants = app.config().allow.clone();
         let session = open(app, path).await.map_err(|e| {
             eprintln!("session {id}: {e:#}");
@@ -359,7 +341,7 @@ impl Studio {
             binding,
         )?;
         let (owner, feed) = stream::attach(&session)?;
-        if self.session_tools {
+        if bridge {
             office::attach(&session, &owner, &self.office, &id, &grants)?;
         }
         self.entries.lock().await.insert(

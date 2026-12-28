@@ -46,6 +46,16 @@ impl Office {
             CREATE INDEX IF NOT EXISTS sent ON mail(sender);
             COMMIT;",
         )?;
+        if !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='tool_mode')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN tool_mode TEXT NOT NULL DEFAULT 'profile'",
+                [],
+            )?;
+        }
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
@@ -70,12 +80,12 @@ impl Office {
         let b = recipe.clone();
         self.with(move |db| {
             db.execute(
-                "INSERT INTO sessions(id,workspace,provider,model,signature) VALUES (?,?,?,?,?)
+                "INSERT INTO sessions(id,workspace,provider,model,signature,tool_mode) VALUES (?,?,?,?,?,?)
                 ON CONFLICT(id) DO NOTHING",
-                params![id, b.workspace, b.provider, b.model, b.signature],
+                params![id, b.workspace, b.provider, b.model, b.signature,b.tool_mode],
             )?;
             Ok(db.query_row(
-                "SELECT workspace,provider,model,signature FROM sessions WHERE id=?",
+                "SELECT workspace,provider,model,signature,tool_mode FROM sessions WHERE id=?",
                 [id],
                 |r| {
                     Ok(Binding {
@@ -83,6 +93,7 @@ impl Office {
                         provider: r.get(1)?,
                         model: r.get(2)?,
                         signature: r.get(3)?,
+                        tool_mode:r.get(4)?,
                     })
                 },
             )?)
@@ -238,6 +249,7 @@ mod tests {
             provider: "default".into(),
             model: "test".into(),
             signature: "test".into(),
+            tool_mode: "profile".into(),
         };
         for id in ["lead", "qa", "dev", "worker"] {
             office.bind(id, &binding).await?;

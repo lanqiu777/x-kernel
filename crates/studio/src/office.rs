@@ -27,6 +27,7 @@ pub struct Binding {
     pub workspace: String,
     pub provider: String,
     pub model: String,
+    pub tool_mode: String,
     #[serde(skip)]
     signature: String,
 }
@@ -44,6 +45,7 @@ impl Binding {
             workspace,
             provider,
             model: cfg.model.model.clone(),
+            tool_mode: "profile".into(),
             signature: format!("{:x}", Sha256::digest(data)),
         })
     }

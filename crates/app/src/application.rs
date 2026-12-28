@@ -94,6 +94,13 @@ impl Application {
         })
     }
 
+    /// Disable provider-hosted web search while retaining the selected credentials.
+    pub fn without_hosted_search(mut self) -> Result<Self> {
+        Arc::make_mut(&mut self.config).options.search = false;
+        self.config.plan()?;
+        Ok(self)
+    }
+
     /// Override the two independent credentials without mutating the environment.
     pub fn with_keys(mut self, root: String, worker: String) -> Self {
         self.key = root.into();

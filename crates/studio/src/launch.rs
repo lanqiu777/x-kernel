@@ -18,6 +18,7 @@ pub struct Launch {
     pub dir: PathBuf,
     pub port: u16,
     pub setup: bool,
+    pub chat: bool,
     pub session_tools: bool,
     pub _demo: Option<Demo>,
 }
@@ -115,6 +116,7 @@ impl Launch {
             apps,
             session_tools,
             setup,
+            chat: setup || mode == "--deepseek",
             _demo: demo,
         })
     }

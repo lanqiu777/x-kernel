@@ -51,6 +51,7 @@ pub struct New {
     text: String,
     workspace: Option<String>,
     provider: Option<String>,
+    tool_mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +82,8 @@ pub async fn list(State(s): App) -> Reply {
     let sessions = s.office.annotate(s.list().await).await?;
     Ok(Json(
         json!({"model":s.model,"sessions":sessions,"setup":s.setup,"session_tools":s.session_tools,
+        "tool_modes":s.tool_modes(),"profile_tools":s.profile_tools(),
+        "profile_tool_capable":s.apps["default"].config().model.tools,
         "workspaces":s.apps.keys().collect::<Vec<_>>() }),
     ))
 }
@@ -89,10 +92,13 @@ pub async fn create(State(s): App, input: Input<New>) -> Reply {
     let Json(payload) = input.map_err(|_| Error::invalid())?;
     let text = check(payload.text)?;
     let id = crate::random_hex::<16>()?;
-    let choice = (
-        payload.workspace.unwrap_or_else(|| "default".into()),
-        payload.provider.unwrap_or_else(|| "default".into()),
-    );
+    let choice = crate::sessions::Selection {
+        workspace: payload.workspace.unwrap_or_else(|| "default".into()),
+        provider: payload.provider.unwrap_or_else(|| "default".into()),
+        mode: payload
+            .tool_mode
+            .unwrap_or_else(|| s.tool_modes()[0].into()),
+    };
     s.start(id.clone(), Some(choice), move |app, path| async move {
         app.session(path, &text).await
     })

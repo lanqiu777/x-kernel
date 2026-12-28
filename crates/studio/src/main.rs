@@ -114,7 +114,14 @@ async fn serve(args: Vec<String>, daemon: bool) -> Result<()> {
     let launch = launch::Launch::parse(args, daemon).await?;
     #[cfg(unix)]
     let dir = launch.dir.clone();
-    let studio = Studio::open(launch.apps, launch.dir, launch.setup, launch.session_tools).await?;
+    let studio = Studio::open(
+        launch.apps,
+        launch.dir,
+        launch.setup,
+        launch.chat,
+        launch.session_tools,
+    )
+    .await?;
     let port = launch.port;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let host = listener.local_addr()?.to_string();
