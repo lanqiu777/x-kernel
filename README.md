@@ -19,6 +19,10 @@ cd x-kernel-*/
 
 打开终端打印的完整链接，发送一条任务。内置演示使用模拟模型、真实团队和两次只读文件调用，可以直接试用流式预览、Agent 拓扑、工具时间线和从历史回答分支。演示在正常退出时清理本次临时目录。无需安装 Node、Python、Rust 或另起模型服务。macOS 包未做 Apple 公证。在线模式见 [Studio 使用指南](docs/wiki/Studio.md)，原生文档见 [GitHub Wiki](https://github.com/lanqiu777/x-kernel/wiki)。
 
+## 查看工具权限和模型调用
+
+运行 `./x-studio --setup`，保存模型后新建会话。选择「基础工具」可使用时间和计算器，选择「团队工具」还能委派任务。已存在的会话保留原模式。点击「模型请求」检查每轮提供的工具、耗时、token 和 Trace ID，点击「工具调用」查看执行结果状态。详见[工具排查](docs/wiki/Studio.md)、[推理开关](docs/wiki/Model.md)和[OTLP 配置](docs/wiki/Persistence.md)。
+
 ## 用自己的模型和团队
 
 - 直接运行 `./x-studio`，在「模型设置」里添加、测试和选择模型。网页输入的 API Key 仅留在进程内存，重启后需重新解锁。
@@ -61,6 +65,7 @@ bash scripts/check.sh
 | [x-agent](crates/agent/src/lib.rs) | Runtime、Team、Handle、Driver | Agent 实例、邮箱、调度、预算和检查点 |
 | [x-model](crates/model/src/lib.rs) | Profile、Models、Client、Decoder | 请求编译、HTTP、SSE、原生工具续接 |
 | [x-tools](crates/tools/src/lib.rs) | Registry、ServerConfig、Skills、Workspace | 工具权限、MCP stdio 子进程、技能文档 |
+| [x-telemetry](crates/telemetry/src/lib.rs) | Run、Call、Guard | 关联日志、GenAI 跟踪和指标，可选 OTLP 导出 |
 | [x-app](crates/app/src/lib.rs) | Application、Session、ModelDriver、Journal、CLI | 主模型与工作模型、指令、委派和工具循环 |
 | [x-studio](crates/studio/src/main.rs) | Studio、会话 HTTP 接口与内嵌页面 | 本机访问控制、会话索引、运行句柄和并发名额 |
 | [x-review](crates/review/src/lib.rs) | summarize | 已有审查报告的分组、摘录和来源索引 |
@@ -116,6 +121,7 @@ cargo run --locked -p x-app -- check profiles/chat.json
 cargo run --locked -p x-app -- run profiles/chat.json .runs/demo.json "Summarize our release checklist"
 cargo run --locked -p x-app -- resume profiles/chat.json .runs/demo.json
 cargo run --locked -p x-app -- trace .runs/demo.json
+cargo run --locked -p x-app -- mtrace .runs/demo.json
 ```
 
 ### 重复运行时如何选择

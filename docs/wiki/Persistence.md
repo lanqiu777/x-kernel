@@ -49,6 +49,14 @@ flowchart TD
 
 显示层过滤的是数据来源。模型主动写进最终回答的内容仍对用户可见，私有数据库也未加密。
 
+## 追踪一轮模型请求
+
+`x-app mtrace CHECKPOINT` 逐行输出 JSON。相比 `trace` 中的调度和结算事件，`mtrace` 每行对应驱动的一次模型生成。传输层的内部重试合并在本次耗时中。开销、协议、实际工具名称与请求选项都按调用保存，未报告的 token 保留为 null。首 token 延迟只统计流式正文首次出现的时间。没有正文的工具轮可能没有这个值。
+
+Studio 的 `GET /api/sessions/{id}/mtrace` 需要本机访问令牌。接口同时返回显式开启的根成员推理摘要。CLI 和遥测导出不带摘要。搜索 Trace ID 可将同一次执行的并行请求归组，Span ID 对应单次调用。按成员、回合和轮次可对照工具时间线。
+
+[模型调用](../../crates/app/src/driver/dispatch.rs)在[外部操作去重](../../crates/app/src/journal/replay.rs)的保护范围内执行，读取已完成的收据不会增加调用数。[明细表](../../crates/app/src/journal/models.rs)独立于私有回放内容。旧会话没有记录时返回空数组，分支只复制所选回答之前及该回答对应的记录。中断不推测结束时间。记录仅用于诊断，恢复以私有收据为准。
+
 ## 从本机日志到 OpenTelemetry
 
 追查一次模型请求时，先核对本地 Journal 的调用是否已经结算，再看导出的耗时和错误。导出的跟踪会受采样、批队列和网络影响，不能单独据此判断某个工具是否执行过。
@@ -83,6 +91,8 @@ X_KERNEL_OTLP_ENDPOINT=http://127.0.0.1:4318 \
 cargo build --locked --workspace
 python3 scripts/recovery.py
 python3 scripts/studio.py
+python3 scripts/studio_observe.py
+python3 scripts/telemetry.py
 cargo test --locked -p x-app --test sessions
 ```
 

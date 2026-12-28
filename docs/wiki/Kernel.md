@@ -4,6 +4,14 @@
 
 从 [shared 示例](../../examples/shared.rs) 出发。消息总线上有全局监控、成员 A 和成员 B。关闭 A 后，系统应撤销 A 的订阅并停止它的任务，监控和 B 仍然能收到下一条消息。这个要求决定了**服务依赖与资源归属必须分别声明**。
 
+## 读源码的顺序
+
+1. 从[公共接口](../../src/lib.rs)的可运行示例开始。先声明插件提供的类型，再通过子作用域覆盖同一类型，最后检查宿主关闭是否传给子作用域。
+2. [依赖解析](../../src/resolver.rs)负责检查清单和计算安装顺序。[整代装配](../../src/generation.rs)承担安装、回滚、发布与关闭。调试依赖错误时先看前者，排查升级后的资源泄漏时先看后者。
+3. [增量宿主](../../src/live.rs)管理待激活和失活的实例。[作用域](../../src/scope.rs)管理资源寿命，[事件与守卫](../../src/event.rs)负责通知与拦截。
+
+内核和观测 crate 均启用 `deny(missing_docs)`。增加公开接口时，说明调用前提、资源归属、失败后状态和调用者需要执行的清理。用 `cargo test --locked -p x-kernel --doc` 执行示例，运行 `RUSTDOCFLAGS="-D warnings" cargo doc --locked -p x-kernel -p x-telemetry --no-deps` 检查文档链接。
+
 ## 两种宿主如何选择
 
 | 决策 | `Kernel` | `LiveHost` |
@@ -56,7 +64,7 @@ impl Plugin for Monitor {
 
 ## 替换失败时哪个版本还活着
 
-1. [Kernel::replace](../../src/lib.rs) 在安装前检查清单，按依赖顺序将服务写入候选代。候选插件安装失败会触发回滚，旧代保持有效。
+1. [Kernel::replace](../../src/generation.rs) 在安装前检查清单，按依赖顺序将服务写入候选代。候选插件安装失败会触发回滚，旧代保持有效。
 2. 发布成功后，`replace` 返回 `Ok(Some(old))` 或首次安装的 `Ok(None)`。需要保留旧请求时，宿主应持有 `old`，待请求结束后显式调用 `old.shutdown().await`。
 3. [LiveHost::apply](../../src/live.rs) 对未关闭的实例比较插件对象及其全部输入的 `Arc` 身份，未变化则复用。改变服务内部字段不会自动触发消费者重装。
 4. `LiveHost` 报出 `CommittedCleanupError` 时，新状态已经生效。此时应排查旧资源回收失败的原因，直接重试替换可能重复副作用。
