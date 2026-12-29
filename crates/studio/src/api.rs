@@ -169,6 +169,13 @@ pub async fn mtrace(State(s): App, Path(id): Path<String>) -> Reply {
     Ok(Json(json!(calls)))
 }
 
+pub async fn schedule(State(s): App, Path(id): Path<String>) -> Reply {
+    s.lookup(&id).await?;
+    Ok(Json(Value::Array(
+        Journal::reader(&s.path(&id)?)?.schedule().await?,
+    )))
+}
+
 pub async fn trace(State(s): App, Path(id): Path<String>) -> Reply {
     s.lookup(&id).await?;
     let rows = Journal::reader(&s.path(&id)?)?.trace().await?;

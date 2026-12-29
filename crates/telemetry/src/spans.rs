@@ -10,7 +10,7 @@ use std::time::Instant;
 
 /// Root context for one execution. Clone this handle for concurrent workers.
 #[derive(Clone)]
-pub struct Run(Context);
+pub struct Run(pub(super) Context, pub(super) super::steps::Steps);
 
 impl Default for Run {
     fn default() -> Self {
@@ -29,7 +29,7 @@ impl Run {
                 KeyValue::new("gen_ai.agent.name", "x-kernel"),
             ])
             .start_with_context(tracer(), &Context::new());
-        Self(Context::new().with_span(span))
+        Self(Context::new().with_span(span), Default::default())
     }
 
     /// Lowercase W3C trace ID shared by all calls in this execution.
@@ -99,7 +99,7 @@ impl Run {
             .span_builder(name)
             .with_kind(kind)
             .with_attributes(attrs.iter().cloned().chain(positions))
-            .start_with_context(tracer(), &self.0);
+            .start_with_context(tracer(), &self.parent(agent, turn));
         Call {
             span,
             attrs,

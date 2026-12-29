@@ -10,6 +10,7 @@
 mod export;
 mod logs;
 mod spans;
+mod steps;
 
 use anyhow::{Context, Result};
 use log::LevelFilter;
@@ -39,6 +40,8 @@ struct Remote {
     metrics: SdkMeterProvider,
     tracer: SdkTracer,
     logger: SdkLogger,
+    decisions: opentelemetry::metrics::Counter<u64>,
+    inbox: Histogram<u64>,
     latency: Histogram<f64>,
     tokens: Histogram<u64>,
     tool_latency: Histogram<f64>,

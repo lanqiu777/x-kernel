@@ -6,7 +6,14 @@ use tokio::{fs, io::AsyncWriteExt};
 
 #[async_trait]
 pub trait Checkpoint: Send + Sync {
+    /// Persist a consistent point before sending acknowledgements or launching jobs.
     async fn save(&self, state: &Snapshot) -> Result<()>;
+
+    /// Persist the decisions leading to this snapshot in the same commit.
+    /// Existing checkpoint implementations may ignore diagnostic records.
+    async fn save_observed(&self, state: &Snapshot, _events: &[crate::Decision]) -> Result<()> {
+        self.save(state).await
+    }
 }
 pub struct Memory;
 #[async_trait]

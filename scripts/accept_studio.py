@@ -28,6 +28,7 @@ def review(api):
             assert len(response.read()) > 128, resource
     assert len(api.call("@manual")) == 10
     source = "/" + api.call(body={"text": "发布演练"})["id"]
+    api.call(source + "/schedule", status=401, Authorization="")
     api.call(source + "/mtrace", status=401, Authorization="")
     api.call(source + "/stream", status=401, Authorization="")
     api.call(source + "/tools", status=401, Authorization="")
@@ -51,6 +52,8 @@ def review(api):
     state = api.wait(source, "done")
     assert state["messages"][-1]["text"].startswith(longest) and len(longest) > 15
     assert sorted(a["parent"] for a in state["agents"] if a["parent"]) == [1, 1]
+    schedule = api.call(source + "/schedule")
+    assert schedule[0]["kind"] == "dispatch" and schedule[-1]["status"] == "done"
     calls = api.call(source + "/tools")
     assert [c["name"] for c in calls] == ["delegate", "workspace_read", "workspace_read"]
     assert all(c["status"] in ("submitted", "completed") and c["finished_ms"] >= c["started_ms"]
@@ -64,9 +67,13 @@ def review(api):
     child = api.wait(branch, "done")
     assert child["messages"] == state["messages"] and child["branch"]["parent"] == source[1:]
     assert api.call(branch + "/tools") == calls
+    assert api.call(branch + "/schedule") == schedule
     api.call(branch, {"action":"send", "text":"branch-only"})
     assert "branch-only" in api.wait(branch, "done")["messages"][-1]["text"]
     assert api.call(source)["messages"] == second["messages"]
+    next_step = api.call(branch + "/schedule")[len(schedule)]
+    assert next_step["causes"][0]["span_id"] == schedule[-1]["span_id"]
+    assert next_step["trace_id"] != schedule[-1]["trace_id"]
     print("PASS: embedded UI, manual, reconnect, topology, tools and isolated historical fork")
 
 

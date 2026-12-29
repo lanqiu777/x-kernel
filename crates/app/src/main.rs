@@ -11,6 +11,7 @@ const USAGE: &str = "Usage:
   x-app run PROFILE CHECKPOINT [TASK] --resume
   x-app follow-up PROFILE CHECKPOINT TEXT
   x-app trace CHECKPOINT
+  x-app schedule CHECKPOINT
   x-app mtrace CHECKPOINT
   x-app check PROFILE";
 
@@ -33,6 +34,11 @@ async fn main() -> Result<()> {
         .then(|| x_telemetry::init("x-app"))
         .transpose()?;
     match argv.as_slice() {
+        ["schedule", checkpoint] => {
+            for event in Journal::reader(Path::new(checkpoint))?.schedule().await? {
+                println!("{event}");
+            }
+        }
         ["mtrace", checkpoint] => {
             for mut row in Journal::reader(Path::new(checkpoint))?.mtrace().await? {
                 row.summary = None;

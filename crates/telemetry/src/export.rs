@@ -129,6 +129,11 @@ pub(super) fn build(service: &'static str, base: &str) -> Result<Remote> {
         trace,
         logs,
         metrics,
+        decisions: meter.u64_counter("x_kernel.scheduler.decisions").build(),
+        inbox: meter
+            .u64_histogram("x_kernel.scheduler.inbox")
+            .with_boundaries(vec![0., 1., 2., 4., 8., 16., 32., 64., 128., 256.])
+            .build(),
         latency,
         tokens,
         tool_latency,

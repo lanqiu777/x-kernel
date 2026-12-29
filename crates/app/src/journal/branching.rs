@@ -269,6 +269,9 @@ impl Point {
             }
         }
         copy(src, &dst, "events", "seq<=?", [self.event_seq])?;
+        if src.table_exists(None, "schedule")? {
+            copy(src, &dst, "schedule", "checkpoint<=?", [self.event_seq])?;
+        }
         if self.span_id > 0 {
             copy(src, &dst, "tool_spans", "id<=?", [self.span_id])?;
         }

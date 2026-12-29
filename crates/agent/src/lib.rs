@@ -1,5 +1,7 @@
 //! Bounded, message-driven teams. One scheduler owns all state transitions.
 #![forbid(unsafe_code)]
+mod observe;
+pub use observe::Decision;
 mod resources;
 mod routing;
 mod scheduler;

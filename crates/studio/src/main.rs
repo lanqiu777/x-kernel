@@ -64,6 +64,7 @@ fn routes(studio: Arc<Studio>, access: Access) -> Router {
         .route("/api/sessions", get(api::list).post(api::create))
         .route("/api/sessions/{id}", get(api::detail).post(api::control))
         .route("/api/sessions/{id}/trace", get(api::trace))
+        .route("/api/sessions/{id}/schedule", get(api::schedule))
         .route("/api/sessions/{id}/mtrace", get(api::mtrace))
         .route("/api/sessions/{id}/stream", get(stream::events))
         .route("/api/sessions/{id}/tools", get(api::tools))

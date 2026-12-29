@@ -37,7 +37,7 @@ def records(packets, signal, field):
                 yield from scope[field]
 
 
-def verify(packets, stderr, token, models):
+def verify(packets, stderr, token, models, schedule):
     # Metadata must suffice to join exports without copying untrusted content.
     public = json.dumps(packets, ensure_ascii=False) + stderr
     for secret in (token, "private-task-marker", "private-key-marker", "预发布环境", "reasoning_content"):
@@ -55,10 +55,20 @@ def verify(packets, stderr, token, models):
     assert {(m["trace_id"], m["span_id"]) for m in models} == {
         (s["traceId"], s["spanId"]) for s in calls if s["name"].startswith("chat ")
     }
+    assert {"x_kernel.scheduler.decisions", "x_kernel.scheduler.inbox"} <= metrics
+    steps = {s["spanId"]: s for s in spans if s["name"] == "agent.step"}
+    launches = [row for row in schedule if row["kind"] == "dispatch"]
+    assert len(steps) == len(launches) == 4
+    assert all(s["parentSpanId"] == root["spanId"] for s in steps.values())
+    for row in launches:
+        step = steps[row["span_id"]]
+        assert {link["spanId"] for link in step.get("links", [])} == {c["span_id"] for c in row["causes"]}
+    assert {c["agent"] for c in launches[-1]["causes"]} == {1,2,3}
+    assert all(s["targets"] == [2,3] for s in schedule if s["kind"] == "delegate")
     remote_ids = {(l.get("traceId"), l.get("spanId")) for l in logs}
     local_ids = {(l.get("trace_id"), l.get("span_id")) for l in local}
     for call in calls:
-        assert call["traceId"] == root["traceId"] and call["parentSpanId"] == root["spanId"]
+        assert call["traceId"] == root["traceId"] and call["parentSpanId"] in steps
         assert (call["traceId"], call["spanId"]) in remote_ids & local_ids
 
 
@@ -79,6 +89,7 @@ def main():
                     api = Client(proc.stdout.readline().strip())
                     session = api.call(body={"text": "private-task-marker"})["id"]
                     api.wait("/" + session, "done")
+                    schedule = api.call("/" + session + "/schedule")
                     models = api.call("/" + session + "/mtrace")
                 finally:
                     if proc.poll() is None:
@@ -89,7 +100,7 @@ def main():
                         proc.kill()
                         raise
                 assert proc.returncode == 0
-            verify(server.packets, stderr, api.token, models)
+            verify(server.packets, stderr, api.token, models, schedule)
         finally:
             server.shutdown()
             thread.join()

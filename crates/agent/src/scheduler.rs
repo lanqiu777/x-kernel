@@ -1,5 +1,5 @@
 use crate::resources::Resources;
-use crate::{Checkpoint, Control, Id, Runtime, Snapshot, Status};
+use crate::{Checkpoint, Control, Decision, Id, Runtime, Snapshot, Status};
 use anyhow::{Result, anyhow};
 use std::{collections::HashMap, time::Duration};
 use tokio::{
@@ -85,11 +85,13 @@ impl Team {
         let mut jobs = JoinSet::new();
         let mut active: HashMap<Id, CancellationToken> = HashMap::new();
         let mut open = true;
+        let mut events = vec![];
         let mut ack: Option<(oneshot::Sender<Result<()>>, Result<()>)> = None;
         loop {
             // Both control commands and model actions can cancel subtrees.
             for (id, token) in &active {
-                if self.state.agents[id].status.terminal() {
+                if self.state.agents[id].status.terminal() && !token.is_cancelled() {
+                    events.push(Decision::new(&self.state, *id, "aborted"));
                     token.cancel();
                 }
             }
@@ -108,6 +110,7 @@ impl Team {
                 }
                 let mut agent = self.state.agents[&id].clone();
                 if let Some(&prefix) = self.state.in_flight.get(&id) {
+                    events.push(Decision::new(&self.state, id, "replay"));
                     // A previous process saved this dispatch before committing it.
                     // Replay the original input without charging the step twice.
                     agent.inbox.truncate(prefix);
@@ -115,14 +118,22 @@ impl Team {
                     if self.state.steps >= l.steps {
                         self.state
                             .end_subtree(id, Status::Failed("step budget exhausted".into()));
+                        events.push(Decision::new(&self.state, id, "exhausted"));
                         continue;
                     }
+                    events.push(Decision::new(&self.state, id, "dispatch"));
                     self.state.steps += 1;
                     self.state.in_flight.insert(id, agent.inbox.len());
                 }
                 launch.push(agent);
             }
-            store.save(&self.state).await?;
+            // A sibling might have exhausted the step budget after a reservation.
+            events.retain(|e| {
+                !matches!(e.kind, "dispatch" | "replay")
+                    || !self.state.agents[&e.agent].status.terminal()
+            });
+            store.save_observed(&self.state, &events).await?;
+            events.clear();
             resources.retire(&self.state).await?;
             self.updates.send_replace(self.state.clone());
             if let Some((tx, result)) = ack.take() {
@@ -139,13 +150,14 @@ impl Team {
                 active.insert(id, token.clone());
                 jobs.spawn(async move {
                     let n = agent.inbox.len();
+                    let start = std::time::Instant::now();
                     let out = tokio::select! {
                         biased;
                         _ = token.cancelled() => Err(anyhow!("cancelled")),
                         v = tokio::time::timeout(Duration::from_millis(l.timeout_ms), driver.step_scoped(agent, &scope)) =>
                             v.unwrap_or_else(|_|Err(anyhow!("step timed out"))),
                     };
-                    (id, n, out)
+                    (id, n, out, start.elapsed().as_millis() as u64)
                 });
             }
             if jobs.is_empty() {
@@ -168,17 +180,26 @@ impl Team {
                 biased;
                 msg = self.rx.recv(), if open => {
                     if let Some((command, tx)) = msg {
+                        let (id, kind) = Decision::control(&command);
                         let result = self.state.control(command, l);
+                        if result.is_ok() {
+                            events.push(Decision::new(&self.state, id, kind));
+                        }
                         ack = Some((tx, result));
                     } else { open = false; }
                 }
                 Some(job) = jobs.join_next(), if !jobs.is_empty() => {
-                    let (id, n, out) = job?;
+                    let (id, n, out, elapsed) = job?;
                     active.remove(&id);
                     if self.state.agents[&id].status.terminal() { continue; }
+                    let turn = self.state.agents[&id].turns;
+                    let prior = self.state.agents.len();
+                    let mut kind = out.as_ref().map_or("failed", Decision::action);
                     if let Err(e) = out.and_then(|action| self.state.commit(id, n, action, l)) {
+                        kind = if e.to_string() == "step timed out" { "timeout" } else { "failed" };
                         self.state.end_subtree(id, Status::Failed(format!("{e:#}")));
                     }
+                    events.push(Decision::settled(&self.state, id, turn, prior, kind, elapsed));
                 }
             }
         }

@@ -2,6 +2,7 @@
 mod branching;
 mod models;
 mod replay;
+mod schedule;
 pub use branching::Branch;
 pub use models::ModelSpan;
 
@@ -126,6 +127,7 @@ impl Journal {
         )?;
         timeline::init(&db)?;
         models::init(&db)?;
+        schedule::init(&db)?;
         Ok(Self(Arc::new(Mutex::new(db)), Default::default()))
     }
 
@@ -220,7 +222,10 @@ pub struct Durable {
 #[async_trait]
 impl Checkpoint for Durable {
     async fn save(&self, state: &Snapshot) -> Result<()> {
-        self.persist(state, None).await
+        self.persist(state, None, &[]).await
+    }
+    async fn save_observed(&self, state: &Snapshot, events: &[x_agent::Decision]) -> Result<()> {
+        self.persist(state, None, events).await
     }
 }
 
@@ -233,12 +238,26 @@ impl Durable {
         reply: (usize, String),
     ) -> Result<()> {
         let turn = state.agents.get(&1).context("missing root")?.turns;
-        self.persist(state, Some((turn, serde_json::to_string(&reply)?)))
+        self.persist(state, Some((turn, serde_json::to_string(&reply)?)), &[])
             .await
     }
-    async fn persist(&self, state: &Snapshot, archive: Option<(u64, String)>) -> Result<()> {
+    async fn persist(
+        &self,
+        state: &Snapshot,
+        archive: Option<(u64, String)>,
+        events: &[x_agent::Decision],
+    ) -> Result<()> {
         let json = serde_json::to_string(state)?;
         let steps = state.steps;
+        let active = state.in_flight.len();
+        let ready = state
+            .agents
+            .values()
+            .filter(|a| {
+                a.status == Status::Ready && !a.paused && !state.in_flight.contains_key(&a.id)
+            })
+            .count();
+        let observed = (!events.is_empty()).then(|| (self.journal.run().clone(), events.to_vec()));
         self.journal
             .with(move |db| {
                 let tx = db.transaction()?;
@@ -254,6 +273,9 @@ impl Durable {
                     "INSERT INTO events(agent,turn,kind) VALUES(0,?,'checkpoint')",
                     [steps],
                 )?;
+                if let Some((run, events)) = observed {
+                    schedule::append(&tx, &run, events, active, ready)?;
+                }
                 tx.commit()?;
                 Ok(())
             })
