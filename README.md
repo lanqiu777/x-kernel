@@ -15,6 +15,23 @@ Studio 使用 React 19、TypeScript、TanStack Query 和 Vite。已编译的网�
 - [预算与上下文](docs/wiki/Persistence.md)支持并行预留、手动价格表和旧对话摘录。
 - [Rust 插件 SDK](docs/wiki/Extensions.md)为每个活动会话构造独立的工具和作用域。
 
+### 验证 OpenTelemetry 导出
+
+已安装官方 Collector 时运行以下命令。验证脚本用临时回环端口启动 Collector、Studio 和 CLI，检查真实接收结果、敏感内容过滤、模型调用与 Token 指标。已用 `otelcol 0.167.0` 验证。无需连接在线模型。没有安装 Collector 时运行 `python3 scripts/telemetry.py`，使用内置测试接收端。
+
+```sh
+cargo build --locked -p x-app -p x-studio
+python3 scripts/collector.py
+```
+
+手动观察时在另一个终端运行 `otelcol --config=examples/otelcol.yaml`，然后执行以下命令并发送一次任务。等待最后的回答后用 Ctrl+C 正常退出。若只有日志和指标，检查父环境的 Trace 采样率。示例只对这次本地联调设置全采样。演示团队不报告 Token，验证脚本另用带用量的本地模型样本。
+
+```sh
+OTEL_TRACES_SAMPLER=always_on \
+X_KERNEL_OTLP_ENDPOINT=http://127.0.0.1:4318 \
+cargo run --locked -p x-studio -- --demo
+```
+
 ## 下载可执行文件
 
 打开 [Studio packages](https://github.com/lanqiu777/x-kernel/actions/workflows/studio.yml)，选择成功的构建，在 Artifacts 区域下载对应平台的压缩包。Mac 终端运行 `uname -m`，`arm64` 选择 Apple Silicon，`x86_64` 选择 Intel。解开外层 ZIP 后，核对 SHA-256 再解开 tar.gz。
