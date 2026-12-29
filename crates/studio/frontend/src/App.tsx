@@ -5,6 +5,7 @@ import { Manual } from './Article'
 import { Bindings } from './Bindings'
 import { Providers } from './ProviderSettings'
 import { Cooperation } from './SessionCollaboration'
+import { ReviewBar } from './ReviewBar'
 import { ToolAccess } from './ToolAccess'
 import { accessPlan, type ToolMode } from './toolModes'
 import { Composer } from './Composer'
@@ -241,6 +242,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
           </button>
         </header>
+        {current?.tool_mode === 'review' && <ReviewBar key={id} id={id} active={!!active} />}
         {failure && (
           <div className="warning" role="alert">
             {failure instanceof TypeError

@@ -16,6 +16,10 @@ pub struct Selection {
 
 impl Studio {
     pub fn tool_modes(&self) -> &'static [&'static str] {
+        #[cfg(unix)]
+        if self.chat && self.reviews.is_some() {
+            return &["auto", "basic", "team", "review", "off"];
+        }
         if self.chat {
             &["auto", "basic", "team", "off"]
         } else {
@@ -80,25 +84,39 @@ impl Studio {
                 }
             }
             "profile" => "profile",
+            #[cfg(unix)]
+            "review" if self.chat && self.reviews.is_some() => "review",
             "basic" | "team" | "off" if self.chat => mode.as_str(),
             _ => return Err(Error(StatusCode::CONFLICT, "请使用原工具配置启动会话")),
         };
         let bridge = self.session_tools && mode != "off";
-        if (bridge || matches!(mode, "basic" | "team")) && !supported {
+        if (bridge || matches!(mode, "basic" | "team" | "review")) && !supported {
             return Err(Error(
                 StatusCode::BAD_REQUEST,
                 "当前模型或推理设置不支持工具，请修改模型配置",
             ));
         }
-        if matches!(mode, "basic" | "team") {
+        if matches!(mode, "basic" | "team" | "review") {
             app = app
                 .with_chat_tools(mode == "team")
                 .map_err(|_| Error(StatusCode::BAD_REQUEST, "模型配置与工具模式不兼容"))?;
         } else if mode == "off" {
             app = app.without_hosted_search()?;
         }
+        if mode == "review" {
+            app = app.with_review_timeout();
+        }
         let mut expected = Binding::new(&app, workspace, provider)?;
         expected.tool_mode = mode.into();
+        #[cfg(unix)]
+        if mode == "review" {
+            expected.bind_review_root(
+                self.reviews
+                    .as_ref()
+                    .ok_or_else(Error::invalid)?
+                    .fingerprint(),
+            );
+        }
         let binding = self.office.bind(id, &expected).await?;
         if binding != expected {
             return Err(Error(

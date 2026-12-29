@@ -8,6 +8,8 @@ pub const USAGE: &str = "x-studio [--setup | --demo | --deepseek | PROFILE] [DIR
 x-studio start [--setup | --deepseek | PROFILE] [DIRECTORY] [PORT]
 x-studio status | open | stop [DIRECTORY]   (macOS/Linux, default ~/.x-kernel/studio)
   --workspace NAME=ROOT   grant an alternate root for the profile's file aliases (repeatable)
+  --review-commands FILE  trusted fixed executable recipes for --review-root
+  --review-root DIR       enable per-call operator approval for chat file tools (Unix)
   --session-tools         let root agents propose mail to their immediate leads/reports
   --setup                 configure models in Studio (default). No environment keys.
   --demo                  disposable offline team rehearsal
@@ -20,6 +22,8 @@ pub struct Launch {
     pub setup: bool,
     pub chat: bool,
     pub session_tools: bool,
+    pub review_root: Option<PathBuf>,
+    pub review_commands: Option<PathBuf>,
     pub _demo: Option<Demo>,
 }
 
@@ -29,8 +33,28 @@ impl Launch {
         let mut pos = Vec::new();
         let mut roots = BTreeMap::new();
         let mut session_tools = false;
+        let mut review_root = None;
+        let mut review_commands = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--review-commands" => {
+                    ensure!(
+                        review_commands.is_none(),
+                        "expected one review command file"
+                    );
+                    review_commands = Some(PathBuf::from(
+                        args.next().context("expected --review-commands FILE")?,
+                    ));
+                }
+                "--review-root" => {
+                    ensure!(
+                        cfg!(unix) && review_root.is_none(),
+                        "--review-root requires Unix and a single directory"
+                    );
+                    review_root = Some(PathBuf::from(
+                        args.next().context("expected --review-root DIR")?,
+                    ));
+                }
                 "--session-tools" => session_tools = true,
                 "--workspace" => {
                     let pair = args.next().context("expected --workspace NAME=ROOT")?;
@@ -57,6 +81,14 @@ impl Launch {
         ensure!(pos.len() <= 3, "{USAGE}");
         let mode = pos.first().map(String::as_str).unwrap_or("--setup");
         let setup = mode == "--setup";
+        ensure!(
+            review_root.is_none() || setup || mode == "--deepseek",
+            "--review-root requires --setup or --deepseek"
+        );
+        ensure!(
+            review_commands.is_none() || review_root.is_some(),
+            "--review-commands requires --review-root"
+        );
         let mut dir = match pos.get(1) {
             Some(path) => PathBuf::from(path),
             None if setup || background => default_dir()?,
@@ -115,6 +147,8 @@ impl Launch {
             port,
             apps,
             session_tools,
+            review_root,
+            review_commands,
             setup,
             chat: setup || mode == "--deepseek",
             _demo: demo,

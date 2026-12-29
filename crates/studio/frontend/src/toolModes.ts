@@ -4,6 +4,7 @@ export const modeLabels = {
   auto: '自动工具',
   basic: '基础工具',
   team: '团队工具',
+  review: '逐次审批',
   off: '关闭工具',
   profile: '启动配置',
 }
@@ -38,11 +39,13 @@ export function accessPlan(setup: ToolSetup, requested: ToolMode, config?: Spec)
   const proposed =
     choice === 'basic'
       ? basic
-      : choice === 'team'
-        ? [...basic, ...team]
-        : choice === 'profile'
-          ? setup.profile_tools
-          : []
+      : choice === 'review'
+        ? [...basic, 'text_read', 'text_write', 'run_command']
+        : choice === 'team'
+          ? [...basic, ...team]
+          : choice === 'profile'
+            ? setup.profile_tools
+            : []
   const names = new Set(proposed)
   if (setup.session_tools && choice !== 'off' && capable) exchange.forEach((tool) => names.add(tool))
   const tools = [...names]
@@ -62,8 +65,10 @@ export function accessPlan(setup: ToolSetup, requested: ToolMode, config?: Spec)
         ? tools.length
           ? '工具由启动配置授予，成员权限可能不同。'
           : '当前启动配置没有授予本地工具。'
-        : choice === 'team'
-          ? '可计算、查询时间，并委派任务或协调团队成员。'
-          : '可计算和查询时间。')
+        : choice === 'review'
+          ? '读写文本与固定命令逐次审批。基础工具直接可用。'
+          : choice === 'team'
+            ? '可计算、查询时间，并委派任务或协调团队成员。'
+            : '可计算和查询时间。')
   return { mode, tools, conflict, hint, search: choice !== 'off' && !!config?.options.search }
 }

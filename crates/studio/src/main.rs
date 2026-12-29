@@ -1,6 +1,8 @@
 //! Local, single-user session console. Assets ship inside the executable.
 #![forbid(unsafe_code)]
 mod api;
+#[cfg(unix)]
+mod approvals;
 mod assets;
 #[cfg(unix)]
 mod background;
@@ -58,7 +60,10 @@ async fn guard(State(access): State<Arc<Access>>, req: Request, next: Next) -> R
 }
 
 fn routes(studio: Arc<Studio>, access: Access) -> Router {
-    Router::new()
+    let router = Router::new();
+    #[cfg(unix)]
+    let router = router.merge(approvals::routes());
+    router
         .fallback(get(assets::serve))
         .route("/api/manual", get(api::manual))
         .route("/api/sessions", get(api::list).post(api::create))
@@ -123,6 +128,8 @@ async fn serve(args: Vec<String>, daemon: bool) -> Result<()> {
         launch.setup,
         launch.chat,
         launch.session_tools,
+        launch.review_root,
+        launch.review_commands,
     )
     .await?;
     let port = launch.port;

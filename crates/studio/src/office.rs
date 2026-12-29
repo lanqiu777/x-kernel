@@ -33,6 +33,11 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// Reviewed sessions cannot silently move to another directory after restart.
+    #[cfg(unix)]
+    pub fn bind_review_root(&mut self, root: &str) {
+        self.signature = format!("{:x}", Sha256::digest(format!("{}:{root}", self.signature)));
+    }
     pub fn new(app: &Application, workspace: String, provider: String) -> Result<Self> {
         let cfg = app.config();
         let data = serde_json::to_vec(&(

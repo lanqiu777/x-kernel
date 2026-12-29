@@ -1,0 +1,86 @@
+.review-bar,
+.review-card header,
+.review-card footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.review-bar {
+  flex-wrap: wrap;
+  padding: 4px 16px;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.review-bar.needed {
+  background: var(--soft);
+  color: var(--accent);
+}
+.review-bar button {
+  color: var(--accent);
+  font-weight: 600;
+}
+.review-bar.needed button,
+.review-card footer .primary {
+  color: var(--bg);
+  background: var(--accent);
+}
+dialog:has(.review-card) {
+  margin: auto;
+  width: min(670px, 96vw);
+  height: auto;
+  border-radius: 16px;
+}
+.review-card {
+  display: flex;
+  flex-direction: column;
+  max-height: 90dvh;
+  background: var(--bg);
+  color: var(--ink);
+}
+.review-card header,
+.review-card footer {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.review-card header h3 {
+  flex: 1;
+}
+.review-card footer {
+  border-top: 1px solid var(--line);
+  justify-content: end;
+}
+.review-scroll {
+  padding: 16px 20px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.review-scroll p {
+  margin: 8px 0;
+  color: var(--muted);
+}
+.review-scroll h4 {
+  margin: 14px 0 4px;
+}
+.review-scroll .review-risk {
+  color: var(--red);
+}
+.review-scroll pre,
+.review-scroll code {
+  display: block;
+  background: var(--surface);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  unicode-bidi: isolate;
+}
+.review-scroll summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}

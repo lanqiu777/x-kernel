@@ -30,6 +30,8 @@ pub struct Studio {
     pub setup: bool,
     chat: bool,
     pub session_tools: bool,
+    #[cfg(unix)]
+    pub reviews: Option<Arc<crate::approvals::Reviews>>,
     pub model: String,
     dir: PathBuf,
     entries: Mutex<Index>,
@@ -130,6 +132,8 @@ impl Studio {
         setup: bool,
         chat: bool,
         session_tools: bool,
+        review_root: Option<PathBuf>,
+        review_commands: Option<PathBuf>,
     ) -> Result<Arc<Self>> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -139,6 +143,16 @@ impl Studio {
             builder.mode(0o700);
         }
         builder.create(&dir)?;
+        #[cfg(unix)]
+        let reviews = review_root
+            .as_deref()
+            .map(|root| crate::approvals::Reviews::open(root, &dir, review_commands.as_deref()))
+            .transpose()?;
+        #[cfg(not(unix))]
+        anyhow::ensure!(
+            review_root.is_none() && review_commands.is_none(),
+            "file review requires Unix"
+        );
         let lock = fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -198,6 +212,8 @@ impl Studio {
             setup,
             chat,
             session_tools,
+            #[cfg(unix)]
+            reviews,
             model,
             entries: Mutex::new(entries),
             dir,
@@ -343,6 +359,13 @@ impl Studio {
         let (owner, feed) = stream::attach(&session)?;
         if bridge {
             office::attach(&session, &owner, &self.office, &id, &grants)?;
+        }
+        #[cfg(unix)]
+        if summary.binding.tool_mode == "review" {
+            self.reviews
+                .as_ref()
+                .context("missing review root")?
+                .attach(&session, &owner, &id, self.shutdown.clone())?;
         }
         self.entries.lock().await.insert(
             id.clone(),
