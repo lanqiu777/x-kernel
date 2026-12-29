@@ -1,0 +1,51 @@
+.lineage button {
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: var(--muted);
+}
+.lineage button[aria-pressed='true'],
+.sources button {
+  background: var(--soft);
+  color: var(--accent);
+}
+.lineage select {
+  margin-left: auto;
+  max-width: 100%;
+}
+.decision {
+  scroll-margin: 12px;
+  outline-offset: -2px;
+}
+.decision[data-focus='true'] {
+  background: var(--tint);
+  outline: 2px solid var(--accent);
+  padding-inline: 10px;
+  border-radius: 10px;
+}
+.decision small,
+.decision summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+.decision summary {
+  cursor: pointer;
+}
+.decision .between {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.sources button {
+  font-size: 12px;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.sources button:hover {
+  background: var(--hover);
+  text-decoration: underline;
+}

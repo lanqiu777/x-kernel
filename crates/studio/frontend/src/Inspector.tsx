@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, Cpu, Network, Wrench, X } from 'lucide-react'
 import type { Detail, ToolSpan, Trace } from './domain'
+import { Schedule } from './Schedule'
 import { AgentTree } from './AgentTree'
 import { ToolTimeline } from './ToolTimeline'
 import { ModelRequests } from './ModelRequests'
@@ -149,27 +150,7 @@ export function Inspector({
             calls={tools}
           />
         ))}
-      {panel === 'trace' && (
-        <div className="records">
-          {error
-            ? error.message
-            : !events
-              ? '正在加载…'
-              : !events.length
-                ? '暂无事件'
-                : [...events].reverse().map((e) => (
-                    <div className="record" key={e.seq}>
-                      <code>
-                        #{e.seq} · {e.event}
-                      </code>
-                      <small>
-                        {new Date(e.time * 1000).toLocaleTimeString('zh-CN')}
-                        {e.agent ? ' · Agent #' + e.agent + ' · 第 ' + (e.turn + 1) + ' 回合' : ''}
-                      </small>
-                    </div>
-                  ))}
-        </div>
-      )}
+      {panel === 'trace' && <Schedule detail={detail} events={events} error={error} />}
     </section>
   )
 }
