@@ -8,15 +8,21 @@ use std::{
 };
 use tokio::{fs, io::AsyncReadExt};
 
+/// Parsed YAML header of a trusted skill document.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Metadata {
+    /// Skill name, required to match its directory.
     pub name: String,
+    /// Short model-facing explanation of when to use this skill.
     pub description: String,
+    /// Dependencies that need their own explicit grants.
     pub requires: Vec<String>,
+    /// Additional documents under the skill's references directory.
     pub references: Vec<String>,
 }
 
+/// A catalog of document paths and metadata. Bodies are read on demand.
 #[derive(Clone, Default)]
 pub struct Skills(BTreeMap<String, (PathBuf, Metadata)>);
 
@@ -62,6 +68,7 @@ async fn read(path: &Path) -> Result<String> {
 }
 
 impl Skills {
+    /// Index child directories containing SKILL.md and validate their headers.
     pub async fn discover(root: &Path) -> Result<Self> {
         let root = fs::canonicalize(root).await?;
         let mut dir = fs::read_dir(&root).await?;
@@ -84,16 +91,20 @@ impl Skills {
         }
         Ok(Self(index))
     }
+    /// Enumerate all discovered names, including ungranted skills, in sorted order.
     pub fn names(&self) -> impl Iterator<Item = &String> {
         self.0.keys()
     }
+    /// Fetch cached metadata or fail if the name was absent during discovery.
     pub fn metadata(&self, name: &str) -> Result<&Metadata> {
         Ok(&self.0.get(name).context("unknown skill")?.1)
     }
+    /// Read the current UTF-8 skill body without front matter. The file is limited to 64 KiB.
     pub async fn load(&self, name: &str) -> Result<String> {
         let (path, _) = self.0.get(name).context("unknown skill")?;
         Ok(parse(&read(path).await?, name)?.1)
     }
+    /// Read a bounded text resource listed by that skill during discovery.
     pub async fn reference(&self, name: &str, reference: &str) -> Result<String> {
         let (path, meta) = self.0.get(name).context("unknown skill")?;
         ensure!(

@@ -1,4 +1,31 @@
 //! Capability allowlist and small, scoped tool registry.
+//!
+//! A host grants names independently of installing tools. Keep the owner
+//! alive until all calls finish. An invocation already holding a tool handle
+//! can finish even after its registration is removed.
+//!
+//! ```
+//! use anyhow::Result;
+//! use serde_json::json;
+//! use x_kernel::Kernel;
+//! use x_tools::{Registry, Tools};
+//!
+//! # #[tokio::main]
+//! # async fn main() -> Result<()> {
+//! let mut kernel = Kernel::default();
+//! kernel.replace(vec![Box::new(Tools(vec!["calculate".into()]))]).await?;
+//! let tools = kernel.current().unwrap().service::<Registry>()?;
+//! let output = tools.invoke(
+//!     "calculate", json!({"a": 2, "b": 3, "op": "add"}),
+//!     tools.invocation_timeout("calculate"),
+//! ).await?;
+//! assert_eq!(output["result"].as_f64(), Some(5.0));
+//! kernel.shutdown().await?;
+//! assert!(tools.list().is_empty());
+//! # Ok(())
+//! # }
+//! ```
+#![deny(missing_docs)]
 #![forbid(unsafe_code)]
 mod basic;
 pub use basic::BASIC_TOOLS;
@@ -20,15 +47,20 @@ use std::{
 pub use workspace::{Workspace, WorkspaceRoot, WorkspaceSnapshot};
 use x_kernel::{Context, Event, Hook, Manifest, Plugin, Scope};
 
+/// Public declaration used for discovery, request compilation and input checks.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Spec {
+    /// Registry identifier, unique among active registrations.
     pub name: String,
+    /// Model-visible purpose. Keep credentials and private parameters out.
     #[serde(default)]
     pub description: String,
+    /// Object-root input schema. Unsupported keywords fail at registration.
     #[serde(rename = "inputSchema")]
     pub schema: Value,
 }
 
+/// Host implementation called after input validation and policy checks.
 #[async_trait]
 pub trait Tool: Send + Sync {
     /// Host extensions can reserve tools for the team's root even when an
@@ -41,34 +73,49 @@ pub trait Tool: Send + Sync {
     fn invocation_timeout(&self) -> Duration {
         Duration::from_secs(30)
     }
+    /// Execute once. The caller may drop the future on timeout or cancellation.
+    /// Implementations own any needed cleanup of external resources.
     async fn call(&self, input: Value) -> Result<Value>;
 }
 type Entry = (Spec, Arc<dyn Tool>);
 
+/// Metadata for an invocation that reached the implementation.
 #[derive(Debug)]
 pub struct Completed {
+    /// Name of the invoked registration.
     pub tool: String,
+    /// True if the tool returned a value before the deadline.
     pub success: bool,
 }
 
+/// Guard input for one schema-validated call. Treat its payload as private.
 pub struct Invocation {
+    /// Registry identifier, unique among active registrations.
     pub name: String,
+    /// Original arguments, available to trusted policy hooks.
     pub input: Value,
 }
 
+/// Thread-safe registration, allowlist and dispatch for one plugin graph.
 #[derive(Default)]
 pub struct Registry {
     entries: RwLock<BTreeMap<String, Entry>>,
     allowed: RwLock<BTreeSet<String>>,
+    /// Completion notifications include errors and timeouts but exclude denied requests.
     pub completed: Event<Completed>,
+    /// Ordered guards. The first error stops dispatch.
     pub guards: Hook<Invocation, Result<()>>,
 }
 
 impl Registry {
+    /// Replace the entire allowlist without changing installed registrations.
     pub fn permit(&self, names: impl IntoIterator<Item = String>) {
         *self.allowed.write().unwrap() = names.into_iter().collect();
     }
 
+    /// Install a declaration and implementation until the owner closes.
+    /// Reject invalid names, unsupported schemas and active duplicates.
+    /// A registration still requires a separate [Registry::permit] grant.
     pub fn register(
         self: &Arc<Self>,
         owner: &Scope,
@@ -103,10 +150,12 @@ impl Registry {
         Ok(())
     }
 
+    /// List all granted registered tools visible to the root, ordered by name.
     pub fn list(&self) -> Vec<Spec> {
         self.list_for(true)
     }
 
+    /// Exclude root-only tools when constructing the worker view.
     pub fn list_for(&self, root: bool) -> Vec<Spec> {
         let allowed = self.allowed.read().unwrap();
         self.entries
@@ -127,6 +176,9 @@ impl Registry {
         })
     }
 
+    /// Require an allowed registration, validate input, run guards and then
+    /// time out the tool future after the supplied duration. Hosts must also
+    /// check the caller's role against [Registry::list_for] before dispatch.
     pub async fn invoke(&self, name: &str, input: Value, timeout: Duration) -> Result<Value> {
         ensure!(
             self.allowed.read().unwrap().contains(name),
@@ -157,6 +209,7 @@ impl Registry {
     }
 }
 
+/// Plugin providing a [Registry] with the specified grants and matching built-ins.
 pub struct Tools(pub Vec<String>);
 #[async_trait]
 impl Plugin for Tools {

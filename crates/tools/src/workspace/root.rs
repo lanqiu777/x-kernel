@@ -8,6 +8,7 @@ use {
     std::sync::Arc,
 };
 
+/// Pinned directory used for descriptor-relative snapshot loading on Unix.
 #[derive(Clone)]
 pub struct WorkspaceRoot {
     path: PathBuf,
@@ -36,6 +37,7 @@ impl WorkspaceRoot {
         .await?
     }
 
+    /// Canonical host path at the time the directory was opened.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -81,6 +83,7 @@ impl WorkspaceRoot {
     }
 
     // Never downgrade to a canonicalize-then-open check on unsupported hosts.
+    /// Refuse named roots on platforms without descriptor-relative traversal.
     #[cfg(not(unix))]
     pub async fn open(_root: impl AsRef<Path>) -> Result<Self> {
         anyhow::bail!("named workspaces require Unix")

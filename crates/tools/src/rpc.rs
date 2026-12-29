@@ -15,21 +15,29 @@ use x_kernel::{Context, Manifest, Plugin};
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const FEATURES: [&str; 3] = ["tools", "resources", "prompts"];
 
+/// Plugin configuration for a trusted local MCP server over standard I/O.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerConfig {
+    /// Prefix applied to all exported tool names to avoid collisions.
     pub name: String,
+    /// Absolute path to the trusted executable. The child has a cleared environment.
     pub executable: PathBuf,
+    /// Literal process arguments provided by the host.
     #[serde(default)]
     pub args: Vec<String>,
 }
 
+/// Initialized MCP connection with at most one request in flight.
 pub struct Server {
     transport: Mutex<Option<Transport>>,
     version: String,
     features: HashSet<&'static str>,
 }
 impl Server {
+    /// Start the configured process and negotiate protocol version and features.
+    /// Direct callers should call [Server::shutdown] when finished. The plugin
+    /// implementation registers this cleanup with the owning scope.
     pub async fn connect(config: &ServerConfig) -> Result<Arc<Self>> {
         ensure!(
             !config.name.is_empty()
@@ -73,9 +81,11 @@ impl Server {
         })
         .await?
     }
+    /// Protocol version selected by the initialization handshake.
     pub fn protocol_version(&self) -> &str {
         &self.version
     }
+    /// Check negotiated support for tools, resources or prompts.
     pub fn supports(&self, feature: &str) -> bool {
         self.features.contains(feature)
     }
@@ -110,6 +120,7 @@ impl Server {
         }
         anyhow::bail!("too many MCP {feature} pages")
     }
+    /// Close the transport once. Subsequent calls to shutdown are harmless.
     pub async fn shutdown(&self) -> Result<()> {
         if let Some(t) = self.transport.lock().await.take() {
             t.shutdown().await?;

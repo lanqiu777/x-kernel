@@ -1,4 +1,5 @@
 //! Deterministic triage of existing reports. No repository or network access.
+#![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, ensure};
@@ -6,37 +7,58 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// A finding as supplied by a producer of flat JSON reports.
 #[derive(Debug, Deserialize)]
 pub struct Observation {
+    /// Producer label retained for attribution.
     pub engine: String,
+    /// Rule identifier scoped to the producer.
     pub rule: String,
+    /// Opaque location label from the input. Never resolve it on the host.
     pub file: String,
+    /// One-based source line. Zero moves an observation to unlocated evidence.
     pub line: u64,
+    /// Producer-supplied text. May contain untrusted or confidential data.
     pub message: String,
 }
+/// Exact label and line used to group independent findings.
 #[derive(Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Location {
+    /// Opaque location label from the input. Never resolve it on the host.
     pub file: String,
+    /// One-based source line. Zero moves an observation to unlocated evidence.
     pub line: u64,
 }
+/// Bounded message excerpt with the origin of the full observation.
 #[derive(Serialize)]
 pub struct Evidence {
+    /// Producer label retained for attribution.
     pub engine: String,
+    /// Rule identifier scoped to the producer.
     pub rule: String,
+    /// Producer-supplied text. May contain untrusted or confidential data.
     pub message: String,
     /// JSON pointer into the original, unchanged report.
     pub pointer: String,
+    /// True when the excerpt dropped at least one Unicode scalar value.
     pub truncated: bool,
 }
+/// All observations with the same file label and line.
 #[derive(Serialize)]
 pub struct Group {
+    /// Common grouping key.
     pub location: Location,
+    /// Individual observations in encounter order, including duplicates.
     pub evidence: Vec<Evidence>,
 }
+/// Summary of a supplied report. No files referenced by the report are read.
 #[derive(Serialize)]
 pub struct Report {
+    /// Located evidence ordered by file label and line.
     pub groups: Vec<Group>,
+    /// Observations without both a file label and a positive line number.
     pub unlocated: Vec<Evidence>,
+    /// Nonfatal parsing issues discovered while processing input records.
     pub diagnostics: Vec<String>,
 }
 /// Keep independent evidence, even when multiple rules refer to one line.

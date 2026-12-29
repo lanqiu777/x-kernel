@@ -18,9 +18,11 @@ const MAX_LINES: usize = 200;
 const MAX_RESULTS: usize = 64;
 const MAX_OUTPUT: usize = 32 * 1024;
 
+/// Host-defined mapping used to build a read-only text snapshot.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
+    /// Up to 32 trusted paths keyed by model-visible aliases.
     pub files: BTreeMap<String, PathBuf>,
 }
 
