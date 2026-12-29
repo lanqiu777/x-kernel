@@ -328,6 +328,12 @@ impl Studio {
         let session = open(app, path).await.map_err(|e| {
             eprintln!("session {id}: {e:#}");
             let hint = match e.to_string().as_str() {
+                "session token budget exhausted" | "session cost budget exhausted" => {
+                    "团队预算不足，无法预留下一次调用"
+                }
+                "unknown session token usage"
+                | "unknown session cost"
+                | "missing prior session meter" => "历史用量或价格缺失，无法安全核算预算",
                 "step budget exhausted" | "agent token budget exhausted" => {
                     "会话预算已用完，请新建会话"
                 }

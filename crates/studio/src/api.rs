@@ -141,7 +141,14 @@ pub async fn detail(State(s): App, Path(id): Path<String>) -> Reply {
 }
 
 fn failure_hint(message: &str) -> &'static str {
-    if message.contains("HTTP 401") {
+    if message.contains("session token budget exhausted") {
+        "会话 Token 预算不足，无法预留下一次调用。"
+    } else if message.contains("session cost budget exhausted") {
+        "会话费用预算不足，无法预留下一次调用。"
+    } else if message.contains("unknown session") || message.contains("missing prior session meter")
+    {
+        "缺少历史用量或价格信息，已停止新的计费请求。"
+    } else if message.contains("HTTP 401") {
         "模型服务拒绝认证。请检查服务端的 API Key。"
     } else if message.contains("HTTP 402") {
         "请检查模型账户余额。"
