@@ -10,7 +10,7 @@
 2. [依赖解析](../../src/resolver.rs)负责检查清单和计算安装顺序。[整代装配](../../src/generation.rs)承担安装、回滚、发布与关闭。调试依赖错误时先看前者，排查升级后的资源泄漏时先看后者。
 3. [增量宿主](../../src/live.rs)管理待激活和失活的实例。[作用域](../../src/scope.rs)管理资源寿命，[事件与守卫](../../src/event.rs)负责通知与拦截。
 
-内核和观测 crate 均启用 `deny(missing_docs)`。增加公开接口时，说明调用前提、资源归属、失败后状态和调用者需要执行的清理。用 `cargo test --locked -p x-kernel --doc` 执行示例，运行 `RUSTDOCFLAGS="-D warnings" cargo doc --locked -p x-kernel -p x-telemetry --no-deps` 检查文档链接。
+工作区的七个公共库均启用 `deny(missing_docs)`。增加公开接口时，说明调用前提、资源归属、失败后状态和调用者需要执行的清理。用 `cargo test --locked -p x-kernel --doc` 执行示例，运行 `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` 检查文档链接。
 
 ## 两种宿主如何选择
 

@@ -6,6 +6,15 @@
 
 Studio 使用 React 19、TypeScript、TanStack Query 和 Vite。已编译的网页和九章 Wiki 随 Rust 一起发布。启动后可从侧栏进入「开发者 Wiki」。[修改前端时使用 pnpm](docs/wiki/Studio.md)。
 
+## 从源码检查团队运行
+
+在已有仓库运行 `git pull --ff-only origin main`，再运行 `cargo run --locked -p x-studio -- --demo`。发送一个任务，在「运行事件」的「调度链路」中回看委派与汇合。启动前设置 `X_KERNEL_OTLP_ENDPOINT=http://127.0.0.1:4318` 即可连接本机 [OpenTelemetry Collector](docs/wiki/Persistence.md)，导出 GenAI 跟踪、指标和日志。
+
+- [逐次审批](docs/wiki/Studio.md)允许在指定目录读写小文本和执行固定命令。需显式指定 `--review-root`。
+- [模型兼容性矩阵](docs/wiki/Model.md)按需发送探测请求，可能计费。
+- [预算与上下文](docs/wiki/Persistence.md)支持并行预留、手动价格表和旧对话摘录。
+- [Rust 插件 SDK](docs/wiki/Extensions.md)为每个活动会话构造独立的工具和作用域。
+
 ## 下载可执行文件
 
 打开 [Studio packages](https://github.com/lanqiu777/x-kernel/actions/workflows/studio.yml)，选择成功的构建，在 Artifacts 区域下载对应平台的压缩包。Mac 终端运行 `uname -m`，`arm64` 选择 Apple Silicon，`x86_64` 选择 Intel。解开外层 ZIP 后，核对 SHA-256 再解开 tar.gz。

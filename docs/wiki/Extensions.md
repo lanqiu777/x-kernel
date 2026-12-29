@@ -14,6 +14,37 @@
 | 为特定角色提供任务说明和参考资料 | [Skills](../../crates/tools/src/skills.rs) 与 [Library](../../crates/app/src/library.rs) | 启动时加载指定正文，或由模型调用 `load_skill` 按需读取 |
 | 在执行前拒绝操作或观测用量 | [DriverHooks](../../crates/app/src/hooks.rs) | 驱动在相应调用边界触发已注册的监听器 |
 
+## 给每个会话安装一个 Rust 插件
+
+[会话扩展 SDK](../../crates/app/src/sdk.rs) 导出 `Application`、`ToolPlugin`、`Spec`、`Registry`、`Plugin` 和作用域接口。下面的函数只给主成员注册一个计数工具。还需在配置的 `allow` 中加入 `characters`，并使用支持工具调用的模型。
+
+```rust
+use x_app::sdk::{Application, Result, ToolPlugin, Spec};
+use serde::Deserialize;
+use serde_json::json;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input { text: String }
+
+fn install(app: Application) -> Application {
+    app.with_plugin(|| {
+        Ok(ToolPlugin::new("editor").root_handler(
+            Spec {
+                name: "characters".into(),
+                description: "Count Unicode scalar values.".into(),
+                schema: json!({"type":"object","required":["text"],
+                    "properties":{"text":{"type":"string"}},"additionalProperties":false}),
+            },
+            |args: Input| async move { Ok(args.text.chars().count()) },
+        ))
+    })
+}
+```
+
+`with_plugin` 保存工厂，每个活动会话单独构建实例。需要给获准的子成员使用时选 `handler`。实现自身策略和超时可用 `tool`，要提供服务或钩子则实现 `Plugin`。恢复时由宿主重新提供相同的可信工厂，配置文件不能自行加载本机动态库。
+
+执行 `cargo test --locked -p x-app --test extensions` 检查作用域回收、守卫、重复注册和克隆隔离。运行 `cargo test --locked -p x-app --doc` 编译 SDK 示例。
+
 ## 示例 · 给两个角色不同的工具
 
 以下字段合并到已有模型配置中。请将 Python 可执行文件换成本机可信的绝对路径，并在仓库根目录运行。

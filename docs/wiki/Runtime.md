@@ -42,6 +42,12 @@
 3. 原来的 `Finish("superseded")` 返回。内部 `Snapshot::commit` 只移除派发时看见的前缀，长度为零，所以新消息还在。
 4. 读者重新进入 `Ready`。下一步既能看到上一轮模型交互，也能看到该用户消息，最终提交 `approved`。
 
+### 从一次汇合倒查触发源
+
+打开 Studio 的「运行事件」并进入「调度链路」。选择汇合后的主成员派发，点击来源可定位到前一次委派及各成员的完成记录。内存队列当前长度、在途数量和就绪数量分别见 `inbox`、`active` 和 `ready`。步骤的 `elapsed_ms` 包括模型、工具和审批等待，不能直接当作推理耗时。
+
+在终端执行 `cargo run --locked -p x-app -- schedule .runs/demo.json` 或通过带本机授权的 `GET /api/sessions/{id}/schedule` 读取同一组记录。[调度器](../../crates/agent/src/observe.rs)只提供动作和结果摘要，[Journal](../../crates/app/src/journal/schedule.rs)将摘要与快照在同一事务中提交。每个派发的 `causes` 保留直接来源的事件及 Trace、Span ID。运行中到达的消息在下一次派发消费。分支只继承选定回答时已有的记录。旧数据库缺少调度记录时可切换到「原始事件」。跨会话的人工转交没有自动建立分布式父子关系。
+
 恢复时调度器优先处理已有的派发预留，再按完成轮次和 ID 排序。预留的步骤不重复扣减预算。[恢复章节](Persistence.md) 说明模型或工具请求能否复用。
 
 ## 排障时区分三种状态

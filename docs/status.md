@@ -19,6 +19,11 @@
 
 | 模块 | 可验收的内容 | 证据与边界 |
 | --- | --- | --- |
+| [调度与遥测](wiki/Persistence.md) | 步骤因果链接、GenAI OTLP 三信号、流式分块计时 | [接收测试](../scripts/telemetry.py)核对 ID、父级、链接、字段和隐私边界 |
+| [会话预算](wiki/Persistence.md) | 并发预留、计费估算、整轮保留和摘录 | [预算测试](../scripts/budgets.py)。实际花费可能超过预留 |
+| [审批](wiki/Studio.md) | 小文本和固定命令逐次授权 | [审批测试](../scripts/approvals.py)。可信本机进程，无系统沙箱 |
+| [能力矩阵](wiki/Model.md) | 主动探测每个配置的兼容性 | [协议测试](../scripts/capabilities.py)。探测结果只对当次样本有效 |
+| [Rust 扩展](wiki/Extensions.md) | 每会话工厂、类型化异步函数及根权限 | [扩展测试](../crates/app/tests/extensions.rs)和全工作区 Rustdoc 门禁 |
 | [会话 SDK](wiki/Sessions.md) | 共享配置、会话隔离、控制句柄、断点恢复、成功后多轮追问 | [会话测试](../crates/app/tests/sessions.rs)。追问沿用预算，无跨模型迁移 |
 | 会话协作 | 可选本机后台服务、独立工作区、多层会话管理、确认后投递 | [跨团队测试](../scripts/studio_teams.py)、[解包验收](../scripts/accept_studio.py)。无跨主机路由或系统自启 |
 | 模型配置 | UI 新增、测试、复制、解锁和按会话绑定 | [重启测试](../scripts/providers.py)。密钥仅驻留进程内存 |

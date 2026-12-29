@@ -103,23 +103,38 @@ Studio 的 `GET /api/sessions/{id}/mtrace` 需要本机访问令牌。接口同�
 
 默认不联网导出。只需要本地应用事件时，在前台运行 `X_KERNEL_LOG=info ./x-studio --demo`。结构化事件以 JSON 行写入标准错误流，终端还会显示普通启动提示。后台模式没有持久化的标准错误日志。
 
-已有接收 OTLP/HTTP JSON 的 Collector 时，可以同时开启本地输出和远端观测。
+采用 [OpenTelemetry GenAI v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0) 开发版语义约定。三种信号的 instrumentation scope 均为 `x-kernel`，schema URL 为 `https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev`。升级时请按版本核对仪表盘，语义约定仍可能变化。
+
+已有 OTLP/HTTP JSON 接收端时，直接运行下面的 Studio 命令。想在本机查看数据，可以先在另一个终端启动已安装的 Collector，运行 `otelcol --config=examples/otelcol.yaml`。[演示配置](../../examples/otelcol.yaml)仅监听回环地址，详细打印收到的三种信号。请勿让其他应用把敏感数据也发到这个演示端口。
 
 ```sh
 X_KERNEL_LOG=info \
 X_KERNEL_OTLP_ENDPOINT=http://127.0.0.1:4318 \
-./x-studio --demo
+cargo run --locked -p x-studio -- --demo
 ```
 
 发送一条演示任务，待主 Agent 和两个成员完成后正常退出。在 Collector 中按 `service.name=x-studio` 筛选，使用本地模型事件中的 `trace_id` 和 `span_id` 对照跟踪记录。命令行应用使用 `x-app`。同一长期会话的不同执行可以拥有不同的跟踪 ID。
 
-| 信号 | 适合回答的问题 | 主要字段 |
-| --- | --- | --- |
-| 跟踪 | 哪个 Agent 的哪一轮花了时间 | 根 `invoke_agent`，模型 `chat` 和工具 `execute_tool`，以及 `gen_ai.agent.id`、`x_kernel.turn`、`x_kernel.round` |
-| 应用日志 | 请求成功、失败还是中断 | 事件名、级别、调用耗时和关联 ID。调用没有正常结算时，记录 `operation.cancelled` |
-| 指标 | 慢请求集中在哪种模型或工具 | `gen_ai.client.operation.duration` 与 `x_kernel.tool.duration` 以秒为单位，`gen_ai.client.token.usage` 分别统计输入和输出。缺失用量不会被计为零 |
+| 信号 | 在接收端检查什么 |
+| --- | --- |
+| Trace | 一次执行对应一个 INTERNAL `invoke_workflow`。每次派发是一个 INTERNAL `invoke_agent`。它的子级包括 CLIENT `chat 模型名` 或 `generate_content 模型名`，以及 INTERNAL `execute_tool 工具名`。跨成员和跨执行的直接前因使用 Span Links |
+| Logs | 在模型 Span 上查找 DEBUG `gen_ai.client.inference.operation.details`。失败时查看同一 Span 的 WARN 异常事件和 `exception.type`。应用事件另有 `model.completed`、`tool.failed` 和 `operation.cancelled` 等 |
+| Metrics | `gen_ai.invoke_agent.duration` 按 `gen_ai.operation.name` 区分工作流和单步，不能把两层耗时相加。每步直接调用次数见 `gen_ai.invoke_agent.inference_calls` 和 `gen_ai.invoke_agent.tool_calls`。队列和决策另见 `x_kernel.scheduler.inbox` 与 `x_kernel.scheduler.decisions` |
 
-[执行上下文](../../crates/telemetry/src/spans.rs) 显式传递父级上下文，避免不同异步任务共享线程时串线。调用位置和跟踪 ID 不用作指标标签。[日志门面](../../crates/telemetry/src/logs.rs) 仅接收 `x_kernel` 目标的固定事件名。模型名、工具名、供应商、用量和时序可被导出，请勿在名称中填写私密数据。该通道不收集提示词、模型正文、推理文本、工具参数、工具结果或原始异常。
+### 迁移已有仪表盘
+
+| 旧查询 | 新查询 |
+| --- | --- |
+| `gen_ai.client.operation.duration` | 模型推理使用 `gen_ai.client.inference.duration`，单位秒 |
+| `x_kernel.tool.duration` | `gen_ai.execute_tool.duration`，单位秒 |
+| `gen_ai.client.token.usage` | 累计量使用 `gen_ai.client.inference.usage.input_tokens` 和 `gen_ai.client.inference.usage.output_tokens` 两个计数器。单次分布使用 `gen_ai.client.inference.operation.input_tokens` 和 `gen_ai.client.inference.operation.output_tokens` 两个直方图 |
+| `gen_ai.agent.id` | 会话内的成员序号使用 `x_kernel.agent.id`。结合 `x_kernel.turn`、`x_kernel.round` 和跟踪 ID 定位调用。成员没有稳定的全局名称时省略标准名称 |
+
+流式的 `gen_ai.client.inference.time_to_first_chunk` 记录首次有效输出，可能来自正文、推理或工具调用。`gen_ai.client.inference.time_per_output_chunk` 逐次记录之后的块间隔。两者均为秒。Studio 的 `first_token_ms` 只计正文，可能为空。缺少供应商用量时不会补零。模态无法可靠判断时标记为 `unknown`。缓存读写、推理用量属于输入或输出的子集，算总量时不重复累加。费用估算写在 Span 的 `x_kernel.cost_microusd` 属性中。
+
+上述观测面向会话执行。驱动内一次模型生成含其传输重试，复用已结算结果不会再次记录推理或工具调用。模型设置页的连接测试和能力探测独立于会话，不计入此处的用量和费用。
+
+[执行上下文](../../crates/telemetry/src/spans.rs) 显式传递父级上下文，避免不同异步任务共享线程时串线。调用位置和跟踪 ID 不用作指标标签。[日志门面](../../crates/telemetry/src/logs.rs) 仅接收 `x_kernel` 目标的固定事件名。模型名、工具名、供应商、通过格式检查的响应及工具调用 ID、用量和时序可被导出，请勿在名称中填写私密数据。该通道不收集提示词、模型正文、推理文本、工具参数、工具结果或原始异常。
 
 [导出器](../../crates/telemetry/src/export.rs) 在基础 URL 后追加 `/v1/traces`、`/v1/logs` 和 `/v1/metrics`。回环地址可用 HTTP，其他地址要求 HTTPS。地址不能带账号、查询参数或片段。不跟随重定向，不继承模型凭据或其他 OTLP 目的地的认证头。需要鉴权、转发或重试时，建议由本机 Collector 负责。SDK 使用后台批处理和周期指标读取，退出时尝试刷新，进程被强制终止时可能丢失末批记录。
 
