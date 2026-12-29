@@ -25,6 +25,10 @@ export type ModelCall = {
     cached_input: number | null
   }
   summary: string | null
+  cost_microusd?: number | null
+  session_token_limit?: number | null
+  session_cost_limit_microusd?: number | null
+  context?: { retained: number; omitted: number; compressed: number; summary_bytes: number }
 }
 
 export function recentCalls(calls: ModelCall[], agent: number | null, status = '', search = '') {
@@ -72,4 +76,27 @@ export function toolHint(row: ModelCall, mode?: string) {
   if (mode === 'auto') return '自动模式未启用工具，请检查模型是否声明支持工具调用。'
   if (mode === 'profile') return '启动配置没有提供工具，请检查工具授权、团队与技能设置。'
   return '本轮没有提供本地工具，请检查模型能力与会话授权。'
+}
+
+// All amounts are integer microdollars. A zero-price deployment and a
+// deployment with missing counters must remain distinguishable.
+export function usd(micros?: number | null) {
+  if (micros == null || !Number.isSafeInteger(micros) || micros < 0) return '—'
+  const digits = micros.toString().padStart(7, '0')
+  return '$' + digits.slice(0, -6) + '.' + digits.slice(-6)
+}
+
+export function budgetSummary(calls: ModelCall[]) {
+  const last = calls.at(-1)
+  const amounts = calls
+    .map((row) => row.cost_microusd)
+    .filter((value): value is number => value != null && Number.isSafeInteger(value) && value >= 0)
+  const sum = amounts.reduce((n, value) => n + value, 0)
+  return {
+    priced: amounts.length,
+    cost: amounts.length && Number.isSafeInteger(sum) ? sum : null,
+    tokens: metrics(calls).tokens,
+    tokenLimit: last?.session_token_limit ?? null,
+    costLimit: last?.session_cost_limit_microusd ?? null,
+  }
 }

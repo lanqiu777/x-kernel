@@ -158,6 +158,22 @@ dialog .inspector {
   font-weight: 550;
   overflow-wrap: anywhere;
 }
+.session-budget {
+  margin-bottom: 14px;
+}
+.session-budget strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.session-budget small {
+  color: var(--muted);
+}
+@media (max-width: 535px) {
+  .session-budget dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .model-call {
   border: 1px solid var(--line);
   border-radius: 12px;

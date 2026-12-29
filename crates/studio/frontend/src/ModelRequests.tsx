@@ -3,7 +3,15 @@ import { ChevronRight, Search } from 'lucide-react'
 import { CopyButton } from './Article'
 import type { Agent, ToolSpan } from './domain'
 import { callStatus, elapsed } from './inspection'
-import { duration, metrics, recentCalls, totalTokens, type ModelCall } from './modelTrace'
+import {
+  budgetSummary,
+  usd,
+  duration,
+  metrics,
+  recentCalls,
+  totalTokens,
+  type ModelCall,
+} from './modelTrace'
 import { ReasoningPreview } from './ReasoningPreview'
 
 const format = (n: number | null) => n?.toLocaleString('zh-CN') ?? '—'
@@ -73,7 +81,29 @@ function CallRow({ row, now, tools: matches }: { row: ModelCall; now: number; to
             <dt>推理 tokens</dt>
             <dd>{format(usage.reasoning)}</dd>
           </div>
+          <div>
+            <dt>本轮估算费用</dt>
+            <dd>{usd(row.cost_microusd)}</dd>
+          </div>
+          <div>
+            <dt>保留完整历史</dt>
+            <dd>{format(row.context?.retained ?? null)}</dd>
+          </div>
+          <div>
+            <dt>压缩 / 省略</dt>
+            <dd>
+              {row.context
+                ? row.context.compressed + ' / ' + (row.context.omitted - row.context.compressed)
+                : '—'}
+            </dd>
+          </div>
         </dl>
+        {!!row.context?.omitted && (
+          <small>
+            本轮用 {format(row.context.summary_bytes)} 字节摘录了 {row.context.compressed}{' '}
+            条历史，其余省略内容仍保存在本地。
+          </small>
+        )}
         <strong>本轮提供的工具</strong>
         <div className="tool-tags">
           {row.tools.map((name) => (
@@ -100,6 +130,38 @@ function CallRow({ row, now, tools: matches }: { row: ModelCall; now: number; to
         </div>
       </div>
     </details>
+  )
+}
+
+function SessionBudget({ calls }: { calls: ModelCall[] }) {
+  const budget = budgetSummary(calls)
+  if (!budget.priced && budget.tokenLimit == null && budget.costLimit == null) return null
+  return (
+    <section className="session-budget" aria-label="会话预算">
+      <strong>全会话 · 用量与预算</strong>
+      <dl>
+        <div>
+          <dt>已报告 tokens</dt>
+          <dd>{format(budget.tokens)}</dd>
+        </div>
+        <div>
+          <dt>Token 上限</dt>
+          <dd>{format(budget.tokenLimit)}</dd>
+        </div>
+        <div>
+          <dt>已估算费用</dt>
+          <dd>{usd(budget.cost)}</dd>
+        </div>
+        <div>
+          <dt>费用上限</dt>
+          <dd>{usd(budget.costLimit)}</dd>
+        </div>
+      </dl>
+      <small>
+        按最近一次请求的上限显示。已估算 {budget.priced} / {calls.length}{' '}
+        次请求，未计入预留或未知费用。实际收费以服务账单为准。
+      </small>
+    </section>
   )
 }
 
@@ -173,6 +235,7 @@ export function ModelRequests({ calls, agents, selected, select, tools }: Props)
         </label>
       </div>
       <div className="records model-records">
+        <SessionBudget calls={calls} />
         {rows.length === 0 ? (
           <div className="inspect-note">
             没有匹配的请求。

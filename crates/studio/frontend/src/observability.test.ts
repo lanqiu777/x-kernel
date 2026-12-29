@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { duration, metrics, recentCalls, toolHint, totalTokens, type ModelCall } from './modelTrace'
+import {
+  budgetSummary,
+  usd,
+  duration,
+  metrics,
+  recentCalls,
+  toolHint,
+  totalTokens,
+  type ModelCall,
+} from './modelTrace'
 import { canSummarize, normalize, reasoningOptions, template } from './providers'
 import { accessPlan, type ToolSetup } from './toolModes'
 
@@ -114,5 +123,37 @@ describe('model trace', () => {
     expect(recentCalls(rows, null, '', 'private')).toEqual([])
     expect(toolHint(rows[1], 'team')).toContain('成员')
     expect(toolHint(rows[1], 'off')).toContain('已关闭')
+  })
+})
+
+describe('session budget', () => {
+  it('distinguishes zero-cost calls from unknown prices and incomplete counters', () => {
+    expect(usd(0)).toBe('$0.000000')
+    expect(usd(15)).toBe('$0.000015')
+    expect(usd(12345678)).toBe('$12.345678')
+    expect(usd(null)).toBe('—')
+    expect(usd(Number.MAX_SAFE_INTEGER + 1)).toBe('—')
+    expect(budgetSummary([call])).toMatchObject({ priced: 0, cost: null })
+    expect(budgetSummary([{ ...call, cost_microusd: 0 }])).toMatchObject({ priced: 1, cost: 0 })
+  })
+  it('aggregates all members before filtering and reports last dispatch limits', () => {
+    const calls = [
+      { ...call, cost_microusd: 15, session_token_limit: 50 },
+      call,
+      {
+        ...call,
+        agent: 2,
+        cost_microusd: 17,
+        session_token_limit: 100,
+        session_cost_limit_microusd: 200,
+      },
+    ]
+    expect(budgetSummary(calls)).toEqual({
+      priced: 2,
+      cost: 32,
+      tokens: 60,
+      tokenLimit: 100,
+      costLimit: 200,
+    })
   })
 })
