@@ -39,6 +39,7 @@ export type Spec = {
       provider: Provider
       legacy_tokens: boolean
       disable_reasoning_tools: boolean
+      json_schema?: boolean
     }
   }
   options: {

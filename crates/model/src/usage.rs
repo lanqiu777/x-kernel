@@ -4,13 +4,19 @@ use serde::{Deserialize, Serialize};
 /// Raw counters may overlap. Never add cached or reasoning counts to the total.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Reported input token count.
     pub input: Option<u64>,
+    /// Reported output token count.
     pub output: Option<u64>,
+    /// Input tokens served from cache, if disclosed.
     pub cached_input: Option<u64>,
+    /// Reasoning tokens, if disclosed.
     pub reasoning: Option<u64>,
+    /// Provider total. Missing values are not silently estimated.
     pub total: Option<u64>,
 }
 impl Reply {
+    /// Normalize usage counters across protocols while preserving unknown values.
     pub fn tokens(&self) -> Usage {
         let lookup = |fields: &[&str]| {
             fields

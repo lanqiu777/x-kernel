@@ -15,6 +15,7 @@ fn arguments(v: &Value) -> Result<Value> {
 }
 
 impl Protocol {
+    /// Validate a completed wire response. Custom transports must call [crate::Profile::bind] before durable replay.
     pub fn parse(self, v: Value) -> Result<Reply> {
         ensure!(v["error"].is_null(), "provider error");
         let mut calls = vec![];

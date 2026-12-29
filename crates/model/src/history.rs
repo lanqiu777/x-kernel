@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
 
+/// Smallest replayable unit. Keep its prompt, tool rounds and optional terminal answer together.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Exchange {
@@ -14,6 +15,7 @@ pub struct Exchange {
 }
 
 impl Exchange {
+    /// Validate a completed exchange. Reject unresolved tool calls in the terminal reply.
     pub fn new(prompt: String, turns: Vec<Turn>, reply: Reply) -> Result<Self> {
         let ex = Self {
             prompt,
@@ -35,12 +37,15 @@ impl Exchange {
         Ok(ex)
     }
 
+    /// Original user message that began this exchange.
     pub fn prompt(&self) -> &str {
         &self.prompt
     }
+    /// Settled tool rounds in execution order.
     pub fn turns(&self) -> &[Turn] {
         &self.turns
     }
+    /// Terminal answer, absent at a handoff boundary.
     pub fn reply(&self) -> Option<&Reply> {
         self.reply.as_ref()
     }

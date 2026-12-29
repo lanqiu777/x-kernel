@@ -4,34 +4,52 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Vendor preset. The wire protocol is selected separately.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
+    /// Explicitly configured compatible endpoint with no implicit capabilities.
     #[default]
     Compatible,
+    /// OpenAI Chat or Responses.
     Openai,
+    /// DeepSeek Chat or Responses with vendor-specific replay.
     Deepseek,
+    /// Anthropic Messages.
     Anthropic,
+    /// Google Gemini.
     Google,
 }
 
+/// Effective constraints layered on top of a wire protocol.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Compatibility {
+    /// Preset governing protocol compatibility.
     pub provider: Provider,
+    /// Whether a named structured output schema is available.
     pub json_schema: bool,
+    /// Use max_tokens on Chat instead of max_completion_tokens.
     pub legacy_tokens: bool,
+    /// Reject explicit reasoning combined with local tools or search.
     pub disable_reasoning_tools: bool,
+    /// Maximum allowed output tokens per generation, if known.
     pub output_limit: Option<u32>,
 }
 
+/// Optional overrides for an existing compatibility preset.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CompatibilityPatch {
+    /// Select a preset on creation. Patches cannot change providers.
     pub provider: Option<Provider>,
+    /// Override support for structured output.
     pub json_schema: Option<bool>,
+    /// Override the Chat token-limit field.
     pub legacy_tokens: Option<bool>,
+    /// Override the joint reasoning and tool-use restriction.
     pub disable_reasoning_tools: Option<bool>,
+    /// Replace the deployment output ceiling.
     pub output_limit: Option<u32>,
 }
 
@@ -39,17 +57,29 @@ pub struct CompatibilityPatch {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProfilePatch {
+    /// Replace the full endpoint URL.
     pub endpoint: Option<String>,
+    /// Replace the model identifier.
     pub model: Option<String>,
+    /// Select a wire compatible with the preset.
     pub protocol: Option<Protocol>,
+    /// Select a preset on creation. Patches cannot change providers.
     pub provider: Option<Provider>,
+    /// Override the DeepSeek protocol conventions.
     pub deepseek: Option<bool>,
+    /// Override support for local tool declarations.
     pub tools: Option<bool>,
+    /// Override SSE support.
     pub streaming: Option<bool>,
+    /// Override Chat developer role support.
     pub developer: Option<bool>,
+    /// Override hosted search support.
     pub web_search: Option<bool>,
+    /// Override server-side continuation support.
     pub continuation: Option<bool>,
+    /// Replace the entire effort allowlist.
     pub reasoning: Option<Vec<String>>,
+    /// Override individual deployment constraints.
     pub compat: Option<CompatibilityPatch>,
 }
 
@@ -96,15 +126,24 @@ impl TryFrom<ProfilePatch> for Profile {
     }
 }
 
+/// Reasoning request negotiated from the deployment effort allowlist.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effort {
+    /// Explicitly request thinking off where supported.
     Disabled,
+    /// Minimal effort.
     Minimal,
+    /// Low effort.
     Low,
+    /// Medium effort.
     Medium,
+    /// High effort.
     High,
+    /// Extra-high effort, encoded as xhigh.
     ExtraHigh,
+    /// Maximum effort, encoded as max.
     Max,
+    /// Deployment-defined effort preserved verbatim.
     Custom(String),
 }
 impl Effort {
@@ -120,6 +159,7 @@ impl Effort {
             other => Self::Custom(other.into()),
         }
     }
+    /// Canonical effort spelling before translation to the target wire.
     pub fn name(&self) -> &str {
         match self {
             Self::Disabled => "none",
@@ -164,10 +204,14 @@ impl Effort {
     }
 }
 
+/// Named schema for generation. The transport checks the result is an object,
+/// not full schema conformance. Validate business constraints at the consumer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StructuredOutput {
+    /// Short ASCII schema identifier.
     pub name: String,
+    /// JSON Schema with an object root.
     pub schema: Value,
 }
 impl StructuredOutput {
@@ -194,11 +238,16 @@ impl StructuredOutput {
     }
 }
 
+/// Resolved request choices after capability and history validation.
 #[derive(Debug, Clone)]
 pub struct Plan {
+    /// Validated effort. Absence keeps the provider default.
     pub effort: Option<Effort>,
+    /// Resolved generation limit.
     pub max_tokens: u32,
+    /// Whether the developer role was negotiated.
     pub developer: bool,
+    /// Whether Chat should use max_tokens.
     pub legacy_tokens: bool,
 }
 
@@ -287,6 +336,7 @@ impl Profile {
         Ok(())
     }
 
+    /// Validate request intent and history locally without sending a network request.
     pub fn negotiate(&self, r: &Request) -> Result<Plan> {
         self.validate()?;
         self.validate_history(r)?;

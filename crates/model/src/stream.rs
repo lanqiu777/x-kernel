@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Incremental decoder for a single SSE generation. Create a fresh decoder for each response.
 pub struct Decoder {
     protocol: Protocol,
     display: Display,
@@ -62,6 +63,7 @@ impl Decoder {
         })
     }
 
+    /// Consume arbitrary byte chunks and emit provisional deltas as frames complete.
     pub fn push(&mut self, bytes: &[u8], emit: &mut dyn FnMut(Update)) -> Result<()> {
         for b in bytes {
             self.size += 1;
@@ -237,6 +239,7 @@ impl Decoder {
         Ok(())
     }
 
+    /// Validate termination and return the completed response without a final preview callback.
     pub fn finish(self) -> Result<Reply> {
         self.finish_with(&mut |_| {})
     }

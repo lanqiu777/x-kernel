@@ -3,6 +3,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 impl Profile {
+    /// Negotiate locally and encode the request. The result may contain sensitive conversation data.
     pub fn compile(&self, r: &Request) -> Result<Value> {
         let opts = &r.options;
         let plan = self.negotiate(r)?;

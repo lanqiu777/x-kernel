@@ -5,6 +5,19 @@ use futures_util::StreamExt;
 use reqwest::{Client as Http, Url};
 use std::time::Duration;
 
+/// Provider refusal without its body, credentials or endpoint.
+#[derive(Debug)]
+pub(crate) struct Refusal(pub reqwest::StatusCode);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "model endpoint HTTP {}", self.0)
+    }
+}
+impl std::error::Error for Refusal {}
+
+/// Cloneable transport bound to one deployment. Clones share the connection
+/// pool. The API key remains private and is never serialized.
 #[derive(Clone)]
 pub struct Client {
     http: Http,
@@ -12,8 +25,15 @@ pub struct Client {
     key: String,
 }
 impl Client {
+    /// Deployment in use, excluding transport credentials.
     pub fn profile(&self) -> &Profile {
         &self.profile
+    }
+    pub(crate) fn with_profile(&self, profile: Profile) -> Self {
+        Self {
+            profile,
+            ..self.clone()
+        }
     }
     /// Endpoint is a full URL. Gemini templates may use {model} and {method}.
     pub fn new(profile: Profile, key: String) -> Result<Self> {
@@ -99,11 +119,7 @@ impl Model for Client {
             attempt += 1;
             tokio::time::sleep(delay).await;
         };
-        ensure!(
-            response.status().is_success(),
-            "model endpoint HTTP {}",
-            response.status()
-        );
+        ensure!(response.status().is_success(), Refusal(response.status()));
         let mut total = 0;
         let mut stream = response.bytes_stream();
         let mut decoder = Decoder::for_request(p, &r.options)?;

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Check,
@@ -13,10 +13,12 @@ import {
 } from 'lucide-react'
 import { request, useCatalog } from './api'
 import { duplicate, normalize, protocolNames, template } from './providers'
+import { ProviderMatrix } from './ProviderMatrix'
+import { applyEvidence, type Report } from './capabilities'
 import { ProviderFields } from './ProviderFields'
 
 type Props = { initial: string; close: () => void; select: (id: string) => void }
-type Action = 'test' | 'save' | 'unlock' | 'lock'
+type Action = 'discover' | 'test' | 'save' | 'unlock' | 'lock'
 
 export function Providers({ initial, close, select }: Props) {
   const catalog = useCatalog()
@@ -31,12 +33,24 @@ export function Providers({ initial, close, select }: Props) {
   const locked = Boolean(entry)
   const spec = entry ?? draft
   const busy = !!pending
+  const [reports, updateReports] = useState<Record<string, Report>>({})
+  const discovery = useRef<AbortController | null>(null)
+  useEffect(() => () => discovery.current?.abort(), [])
+  function forget(providerId: string) {
+    updateReports((current) => {
+      if (!current[providerId]) return current
+      const next = { ...current }
+      delete next[providerId]
+      return next
+    })
+  }
   function reset() {
     if (secret.current) secret.current.value = ''
     notify(null)
   }
   function open(id: string, data = template('deepseek')) {
     reset()
+    forget('')
     pick(id)
     edit(data)
   }
@@ -50,6 +64,18 @@ export function Providers({ initial, close, select }: Props) {
     try {
       if (action === 'unlock' && !key) throw Error('请先输入 API Key。')
       const path = 'providers/' + encodeURIComponent(id)
+      if (action === 'discover') {
+        forget(id)
+        const abort = new AbortController()
+        discovery.current = abort
+        const report = await request<Report>(
+          entry ? path + '/capabilities' : 'providers/capabilities',
+          abort.signal,
+          entry ? { confirm: true } : { confirm: true, draft: { ...normalize(draft), key } },
+        )
+        if (!abort.signal.aborted) updateReports((prev) => ({ ...prev, [id]: report }))
+        return
+      }
       if (action === 'test') {
         const result = await request<{ latency_ms: number }>(
           entry ? path + '/test' : 'providers/test',
@@ -66,16 +92,23 @@ export function Providers({ initial, close, select }: Props) {
               key: action === 'lock' ? '' : key,
             })
       reset()
+      if (action === 'save' && reports['']) {
+        const savedReport = reports['']
+        updateReports((prev) => ({ ...prev, [result.id]: savedReport }))
+      }
+      forget(id)
       await client.invalidateQueries({ queryKey: ['providers'] })
       pick(result.id)
       if (action !== 'lock') select(result.id)
       notify({ text: action === 'lock' ? '已从服务中移除密钥。' : '已保存，新会话将使用此配置。' })
     } catch (e) {
+      if (action === 'discover' && discovery.current?.signal.aborted) return
       notify({
         error: true,
         text: e instanceof Error && !(e instanceof TypeError) ? e.message : '无法访问本地服务。',
       })
     } finally {
+      discovery.current = null
       setPending(null)
     }
   }
@@ -133,6 +166,7 @@ export function Providers({ initial, close, select }: Props) {
                   change={(next, resetKey) => {
                     if (resetKey) reset()
                     notify(null)
+                    forget(id)
                     edit(next)
                   }}
                   locked={locked || busy}
@@ -150,7 +184,10 @@ export function Providers({ initial, close, select }: Props) {
                         ref={secret}
                         disabled={busy}
                         autoComplete="off"
-                        onChange={() => notify(null)}
+                        onChange={() => {
+                          notify(null)
+                          forget(id)
+                        }}
                         placeholder={
                           entry
                             ? entry.ready
@@ -179,6 +216,29 @@ export function Providers({ initial, close, select }: Props) {
                     )}
                   </div>
                 )}
+                <ProviderMatrix
+                  spec={spec}
+                  id={id}
+                  entries={entries}
+                  reports={reports}
+                  disabled={
+                    busy ||
+                    !spec.model.endpoint.trim() ||
+                    !spec.model.model.trim() ||
+                    !!(entry && !entry.ready)
+                  }
+                  running={pending === 'discover'}
+                  run={() => void perform('discover')}
+                  cancel={() => discovery.current?.abort()}
+                  apply={(report) => {
+                    if (entry) open('', applyEvidence(duplicate(entry), report))
+                    else {
+                      edit(applyEvidence(draft, report))
+                      forget('')
+                    }
+                    notify({ text: '已更新草稿，核对后请保存。' })
+                  }}
+                />
                 <small>新会话会沿用启动配置的权限和工具。单独指定的工作模型保持原样。</small>
               </div>
               <footer>

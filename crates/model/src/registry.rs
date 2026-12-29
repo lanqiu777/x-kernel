@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct Models(BTreeMap<String, Arc<Client>>);
 
 impl Models {
+    /// Register a nonempty unique alias. Existing bindings are immutable.
     pub fn insert(&mut self, name: impl Into<String>, client: Client) -> Result<()> {
         let name = name.into();
         ensure!(
@@ -18,6 +19,7 @@ impl Models {
         Ok(())
     }
 
+    /// Look up a registered deployment by alias.
     pub fn get(&self, name: &str) -> Result<Arc<Client>> {
         self.0
             .get(name)
@@ -25,6 +27,7 @@ impl Models {
             .with_context(|| format!("unknown model alias {name}"))
     }
 
+    /// Pick the first deployment that compiles the request locally, before tool rounds begin.
     pub fn select(&self, order: &[&str], request: &Request) -> Result<Arc<Client>> {
         ensure!(
             request.turns.is_empty(),

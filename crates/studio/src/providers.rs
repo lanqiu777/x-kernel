@@ -1,5 +1,6 @@
 //! Per-session deployment presets. The same x-model negotiation and HTTP
 //! transport are used by the connection test and real runs.
+mod capabilities;
 mod store;
 pub use store::Providers;
 
@@ -29,6 +30,11 @@ type Reply = Result<Json<Value>>;
 pub fn routes() -> Router<Arc<Studio>> {
     Router::new()
         .route("/api/providers", get(list).post(create))
+        .route("/api/providers/capabilities", post(capabilities::draft))
+        .route(
+            "/api/providers/{id}/capabilities",
+            post(capabilities::saved),
+        )
         .route("/api/providers/test", post(test_draft))
         .route("/api/providers/{id}/test", post(test_saved))
         .route("/api/providers/{id}/key", post(key))
@@ -81,11 +87,16 @@ fn validate_key(key: &str, public: &impl Serialize) -> Result<()> {
 }
 
 impl Draft {
-    fn validate(&self, base: &Application) -> Result<()> {
+    fn validate_target(&self) -> Result<()> {
         if !valid_url(&self.model.endpoint) {
             return Err(invalid());
         }
         validate_key(&self.key, &(&self.name, &self.model, &self.options))?;
+        Ok(())
+    }
+
+    fn validate(&self, base: &Application) -> Result<()> {
+        self.validate_target()?;
         self.apply(base)?;
         Ok(())
     }
