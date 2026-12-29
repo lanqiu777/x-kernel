@@ -10,6 +10,7 @@ use x_tools::{Workspace, WorkspaceRoot};
 /// a scheduler, a plugin instance or a database connection.
 #[derive(Clone)]
 pub struct Application {
+    pub(crate) extensions: Vec<crate::sdk::Factory>,
     pub(crate) template: Option<Workspace>,
     pub(crate) root: Option<WorkspaceRoot>,
     pub(crate) config: Arc<Config>,
@@ -23,6 +24,7 @@ impl Application {
     pub fn new(config: Config) -> Result<Self> {
         config.plan()?;
         Ok(Self {
+            extensions: vec![],
             template: config.workspace.clone(),
             root: None,
             config: Arc::new(config),
@@ -38,7 +40,9 @@ impl Application {
         if self.root.is_some() {
             config.workspace = self.template.clone();
         }
-        config.resources(self.root.as_ref()).await
+        let mut resources = config.resources(self.root.as_ref()).await?;
+        resources.extensions.clone_from(&self.extensions);
+        Ok(resources)
     }
 
     /// The validated settings, excluding both model credentials.

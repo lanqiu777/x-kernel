@@ -11,6 +11,7 @@ mod journal;
 mod library;
 mod preflight;
 mod profile;
+pub mod sdk;
 mod session;
 mod team;
 
@@ -104,6 +105,7 @@ fn rounds() -> usize {
 }
 
 struct Resources {
+    extensions: Vec<sdk::Factory>,
     config: Config,
     library: Library,
     workspace: Option<WorkspaceSnapshot>,
@@ -161,6 +163,7 @@ impl Config {
             None => None,
         };
         Ok(Resources {
+            extensions: vec![],
             config: self,
             library,
             workspace,
@@ -212,6 +215,9 @@ impl Resources {
             plugins.push(Box::new(workspace));
         }
         plugins.push(Box::new(plugin));
+        for create in self.extensions {
+            plugins.push(create()?);
+        }
         kernel.replace(plugins).await
     }
 }
