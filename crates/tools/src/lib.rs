@@ -36,6 +36,11 @@ pub trait Tool: Send + Sync {
     fn root_only(&self) -> bool {
         false
     }
+    /// Suggested wall-clock deadline for a host-driven invocation, including
+    /// any user approval. Hosts may still pass a stricter limit to the registry.
+    fn invocation_timeout(&self) -> Duration {
+        Duration::from_secs(30)
+    }
     async fn call(&self, input: Value) -> Result<Value>;
 }
 type Entry = (Spec, Arc<dyn Tool>);
@@ -111,6 +116,15 @@ impl Registry {
             .filter(|(s, tool)| allowed.contains(&s.name) && (root || !tool.root_only()))
             .map(|(s, _)| s.clone())
             .collect()
+    }
+
+    /// Ask the registered implementation how long its invocation may need.
+    /// The host's enclosing step deadline still applies.
+    pub fn invocation_timeout(&self, name: &str) -> Duration {
+        let entry = self.entries.read().unwrap().get(name).cloned();
+        entry.map_or(Duration::from_secs(30), |(_, tool)| {
+            tool.invocation_timeout()
+        })
     }
 
     pub async fn invoke(&self, name: &str, input: Value, timeout: Duration) -> Result<Value> {
