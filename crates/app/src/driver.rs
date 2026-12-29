@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use x_agent::{Action, Agent, Driver};
 use x_kernel::Event;
 use x_model::{Exchange, Model, Options, Request, Tool, Turn};
@@ -212,7 +212,11 @@ impl ModelDriver {
                                 self.read_skill(&agent, call).await
                             } else {
                                 self.tools
-                                    .invoke(&call.name, call.args.clone(), Duration::from_secs(30))
+                                    .invoke(
+                                        &call.name,
+                                        call.args.clone(),
+                                        self.tools.invocation_timeout(&call.name),
+                                    )
                                     .await
                             }
                             .and_then(|raw| self.policy.bound(raw));

@@ -241,3 +241,13 @@ impl Application {
         .await
     }
 }
+
+impl Application {
+    /// Allow time for a human to review proposed operations in this session.
+    /// Only the explicit review launcher opts into this longer step deadline.
+    /// Individual tool deadlines and the other limits remain in force.
+    pub fn with_review_timeout(mut self) -> Self {
+        Arc::make_mut(&mut self.config).limits.timeout_ms = 600_000;
+        self
+    }
+}
