@@ -251,6 +251,29 @@ impl Durable {
         archive: Option<(u64, String)>,
         events: &[x_agent::Decision],
     ) -> Result<()> {
+        self.journal.persist(state, archive, events).await?;
+        // SQLite is authoritative. The JSON snapshot is a portable user view.
+        self.snapshot.save(state).await
+    }
+}
+
+#[async_trait]
+impl Checkpoint for Journal {
+    async fn save(&self, state: &Snapshot) -> Result<()> {
+        self.persist(state, None, &[]).await
+    }
+    async fn save_observed(&self, state: &Snapshot, events: &[x_agent::Decision]) -> Result<()> {
+        self.persist(state, None, events).await
+    }
+}
+
+impl Journal {
+    async fn persist(
+        &self,
+        state: &Snapshot,
+        archive: Option<(u64, String)>,
+        events: &[x_agent::Decision],
+    ) -> Result<()> {
         let json = serde_json::to_string(state)?;
         let steps = state.steps;
         let active = state.in_flight.len();
@@ -261,31 +284,28 @@ impl Durable {
                 a.status == Status::Ready && !a.paused && !state.in_flight.contains_key(&a.id)
             })
             .count();
-        let observed = (!events.is_empty()).then(|| (self.journal.run().clone(), events.to_vec()));
-        self.journal
-            .with(move |db| {
-                let tx = db.transaction()?;
-                if let Some((turn, body)) = archive {
-                    branching::archive(&tx)?;
-                    tx.execute(
-                        "INSERT INTO records VALUES(1,?,'public_reply','',?)",
-                        params![turn, body],
-                    )?;
-                }
-                tx.execute("INSERT OR REPLACE INTO state VALUES(1,?)", [json])?;
+        let observed = (!events.is_empty()).then(|| (self.run().clone(), events.to_vec()));
+        self.with(move |db| {
+            let tx = db.transaction()?;
+            if let Some((turn, body)) = archive {
+                branching::archive(&tx)?;
                 tx.execute(
-                    "INSERT INTO events(agent,turn,kind) VALUES(0,?,'checkpoint')",
-                    [steps],
+                    "INSERT INTO records VALUES(1,?,'public_reply','',?)",
+                    params![turn, body],
                 )?;
-                if let Some((run, events)) = observed {
-                    schedule::append(&tx, &run, events, active, ready)?;
-                }
-                tx.commit()?;
-                Ok(())
-            })
-            .await?;
-        // SQLite is authoritative. The JSON snapshot is a portable user view.
-        self.snapshot.save(state).await
+            }
+            tx.execute("INSERT OR REPLACE INTO state VALUES(1,?)", [json])?;
+            tx.execute(
+                "INSERT INTO events(agent,turn,kind) VALUES(0,?,'checkpoint')",
+                [steps],
+            )?;
+            if let Some((run, events)) = observed {
+                schedule::append(&tx, &run, events, active, ready)?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
     }
 }
 

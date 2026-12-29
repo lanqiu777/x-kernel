@@ -10,7 +10,12 @@ use std::time::Instant;
 
 /// Root context for one execution. Clone this handle for concurrent workers.
 #[derive(Clone)]
-pub struct Run(pub(super) Context, pub(super) super::steps::Steps);
+pub struct Run {
+    pub(super) root: Context,
+    pub(super) steps: super::steps::Steps,
+    ended: std::sync::Arc<std::sync::OnceLock<()>>,
+    started: Instant,
+}
 
 impl Default for Run {
     fn default() -> Self {
@@ -22,19 +27,49 @@ impl Run {
     /// Start a trace. IDs are generated even when network export is disabled.
     pub fn new() -> Self {
         let span = tracer()
-            .span_builder("invoke_workflow x-kernel")
+            .span_builder("invoke_workflow")
             .with_kind(SpanKind::Internal)
-            .with_attributes([
-                KeyValue::new("gen_ai.operation.name", "invoke_workflow"),
-                KeyValue::new("gen_ai.agent.name", "x-kernel"),
-            ])
+            .with_attributes([KeyValue::new("gen_ai.operation.name", "invoke_workflow")])
             .start_with_context(tracer(), &Context::new());
-        Self(Context::new().with_span(span), Default::default())
+        Self {
+            root: Context::new().with_span(span),
+            steps: Default::default(),
+            ended: Default::default(),
+            started: Instant::now(),
+        }
+    }
+
+    /// End this workflow once across all handles. Pass only a stable error
+    /// class. Calls made by nested agents count against their own steps.
+    pub fn finish_workflow(&self, error: Option<&'static str>) {
+        if self.ended.set(()).is_err() {
+            return;
+        }
+        let span = self.root.span();
+        let mut attrs = vec![KeyValue::new("gen_ai.operation.name", "invoke_workflow")];
+        if let Some(category) = error {
+            span.set_status(Status::error(category));
+            let attr = KeyValue::new("error.type", category);
+            span.set_attribute(attr.clone());
+            attrs.push(attr);
+            logs::exception(
+                "gen_ai.invoke_agent.exception",
+                span.span_context(),
+                category,
+            );
+        }
+        if let Some(remote) = SIGNALS.get().and_then(|s| s.remote.as_ref()) {
+            remote
+                .instruments
+                .agent
+                .record(self.started.elapsed().as_secs_f64(), &attrs);
+        }
+        span.end();
     }
 
     /// Lowercase W3C trace ID shared by all calls in this execution.
     pub fn trace_id(&self) -> String {
-        self.0.span().span_context().trace_id().to_string()
+        self.root.span().span_context().trace_id().to_string()
     }
 
     /// Start an actual model request. Pass the provider discriminator and

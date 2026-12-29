@@ -65,3 +65,37 @@ impl Reply {
         usage
     }
 }
+
+#[test]
+fn normalize_disjoint_categories_without_duplicating_subsets() {
+    use crate::Protocol;
+    use serde_json::json;
+    let usage = |protocol, raw| {
+        let mut r = Reply::text(protocol, String::new());
+        r.usage = raw;
+        r.tokens()
+    };
+    let messages = usage(
+        Protocol::Messages,
+        json!({"input_tokens":9, "cache_read_input_tokens":3, "cache_creation_input_tokens":2}),
+    );
+    assert_eq!((messages.input, messages.cached_input), (Some(14), Some(3)));
+    let gemini = usage(
+        Protocol::Gemini,
+        json!({"candidatesTokenCount":6, "thoughtsTokenCount":4}),
+    );
+    assert_eq!((gemini.output, gemini.reasoning), (Some(10), Some(4)));
+    let responses = usage(
+        Protocol::Responses,
+        json!({"input_tokens":12, "input_tokens_details":{"cached_tokens":2}, "output_tokens":8,"output_tokens_details":{"reasoning_tokens":7}}),
+    );
+    assert_eq!((responses.input, responses.output), (Some(12), Some(8)));
+    assert_eq!(
+        usage(
+            Protocol::Messages,
+            json!({"input_tokens":u64::MAX, "cache_read_input_tokens":3})
+        )
+        .input,
+        None
+    );
+}

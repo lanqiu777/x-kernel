@@ -34,6 +34,8 @@ def records(packets, signal, field):
         for resource in payload["resource" + group]:
             assert "x-studio" in json.dumps(resource["resource"])
             for scope in resource["scope" + group]:
+                assert scope["schemaUrl"] == "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev"
+                assert scope["scope"]["name"] == "x-kernel"
                 yield from scope[field]
 
 
@@ -44,19 +46,45 @@ def verify(packets, stderr, token, models, schedule):
         assert secret not in public, "sensitive content in telemetry"
     spans = list(records(packets, "traces", "spans"))
     logs = list(records(packets, "logs", "logRecords"))
-    metrics = {m["name"] for m in records(packets, "metrics", "metrics")}
+    metrics = {m["name"]: m for m in records(packets, "metrics", "metrics")}
+    for name in ("client.inference.duration", "execute_tool.duration", "invoke_agent.duration",
+                 "client.inference.time_to_first_chunk", "client.inference.time_per_output_chunk"):
+        metric = metrics["gen_ai." + name]
+        assert metric["unit"] == "s" and metric["histogram"]["dataPoints"]
+    for metric in metrics.values():
+        for point in metric.get("histogram", metric.get("sum", {}))["dataPoints"]:
+            assert all(a["key"] not in ("gen_ai.tool.call.id", "gen_ai.response.id",
+                                        "x_kernel.agent.id", "x_kernel.turn") for a in point["attributes"])
     local = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
     assert "session.started" in {event["event"] for event in local}
-    assert {"gen_ai.client.inference.duration", "gen_ai.execute_tool.duration"} <= metrics
-    root, = [s for s in spans if s["name"].startswith("invoke_workflow ")]
+    def attrs(item):
+        return {a["key"]: next(iter(a["value"].values())) for a in item["attributes"]}
+
+    root, = [s for s in spans if s["name"] == "invoke_workflow"]
+    assert not root["parentSpanId"]
+    for span in spans:
+        operation = span["name"].split()[0]
+        fields = attrs(span)
+        assert fields["gen_ai.operation.name"] == operation
+        assert span["kind"] == (3 if operation == "chat" else 1)
+        if operation == "chat":
+            assert span["name"] == "chat " + fields["gen_ai.request.model"]
+            assert fields["gen_ai.provider.name"] and fields["gen_ai.request.stream"] is True
+            assert fields["gen_ai.response.time_to_first_chunk"] >= 0
+        elif operation == "execute_tool":
+            assert span["name"] == "execute_tool " + fields["gen_ai.tool.name"]
+            assert fields["gen_ai.tool.call.id"] and fields["gen_ai.tool.type"] == "function"
+    details = [l for l in logs if l.get("eventName") == "gen_ai.client.inference.operation.details"]
+    assert all(l["severityNumber"] == 5 and attrs(l)["gen_ai.operation.name"] == "chat" for l in details)
+    assert sorted(l["spanId"] for l in details) == sorted(m["span_id"] for m in models)
     calls = [s for s in spans if s["name"].startswith(("chat ", "execute_tool "))]
     assert any(s["name"].startswith("chat ") for s in calls)
     assert len([s for s in calls if s["name"] == "execute_tool workspace_read"]) == 2
     assert {(m["trace_id"], m["span_id"]) for m in models} == {
         (s["traceId"], s["spanId"]) for s in calls if s["name"].startswith("chat ")
     }
-    assert {"x_kernel.scheduler.decisions", "x_kernel.scheduler.inbox"} <= metrics
-    steps = {s["spanId"]: s for s in spans if s["name"].startswith("invoke_agent ")}
+    assert {"x_kernel.scheduler.decisions", "x_kernel.scheduler.inbox"} <= metrics.keys()
+    steps = {s["spanId"]: s for s in spans if s["name"] == "invoke_agent"}
     launches = [row for row in schedule if row["kind"] == "dispatch"]
     assert len(steps) == len(launches) == 4
     assert all(s["parentSpanId"] == root["spanId"] for s in steps.values())

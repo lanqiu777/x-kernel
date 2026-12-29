@@ -67,12 +67,18 @@ fn batch_flush_correlates_three_signals() -> Result<()> {
     if std::env::var_os("X_TELEMETRY_TEST_CHILD").is_some() {
         let _guard = x_telemetry::init("collector-test")?;
         let run = Run::new();
-        let call = run.model(1, 2, 3, "openai", "model-v2", true);
+        let mut call = run.model(1, 2, 3, "openai", "model-v2", true);
+        call.chunk();
+        call.chunk();
+        call.breakdown(Some(4), Some(5), Some(6), Some(30));
+        call.metadata(Some(128), Some("high"), Some("response-123"));
         log::info!(target:"x_kernel","session.started");
         log::warn!(target:"other","private.marker");
         log::info!(target:"x_kernel","prompt: private-marker");
         call.finish(true, Some(23), Some(7));
-        run.tool(3, 4, 5, "read_file").finish(false, None, None);
+        run.tool(3, 4, 5, "read_file")
+            .with_call_id("call-123")
+            .finish(false, None, None);
         drop(run.model(2, 0, 0, "compatible", "https://private-marker", false));
         return Ok(());
     }
@@ -147,6 +153,13 @@ fn batch_flush_correlates_three_signals() -> Result<()> {
         "chat model-v2",
         "execute_tool read_file",
         "gen_ai.usage.input_tokens",
+        "gen_ai.usage.cache_read.input_tokens",
+        "gen_ai.usage.cache_write.input_tokens",
+        "gen_ai.usage.reasoning.output_tokens",
+        "gen_ai.request.max_tokens",
+        "gen_ai.response.time_to_first_chunk",
+        "response-123",
+        "call-123",
         "error.type",
         "cancelled",
     ] {
@@ -159,7 +172,44 @@ fn batch_flush_correlates_three_signals() -> Result<()> {
     ] {
         assert!(metrics.contains(marker), "missing {marker}");
     }
+    let find_metric = |name: &str| {
+        requests
+            .iter()
+            .filter(|(path, _)| path.ends_with("/metrics"))
+            .flat_map(|(_, v)| {
+                v["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+                    .as_array()
+                    .unwrap()
+            })
+            .find(|metric| metric["name"] == name)
+            .cloned()
+            .expect("missing metric")
+    };
+    for (suffix, n) in [
+        ("input_tokens", 23),
+        ("output_tokens", 7),
+        ("cache_read.input_tokens", 4),
+        ("cache_write.input_tokens", 5),
+        ("reasoning.output_tokens", 6),
+    ] {
+        let metric = find_metric(&format!("gen_ai.client.inference.usage.{suffix}"));
+        assert_eq!(metric["unit"], "{token}");
+        assert_eq!(metric["sum"]["isMonotonic"], true);
+        let point = &metric["sum"]["dataPoints"][0];
+        assert_eq!(point["asInt"], n.to_string());
+        assert_eq!(
+            point.to_string().contains("gen_ai.token.modality"),
+            !suffix.starts_with("reasoning.")
+        );
+        if !suffix.contains('.') {
+            let dist = find_metric(&format!("gen_ai.client.inference.operation.{suffix}"));
+            assert_eq!(dist["histogram"]["dataPoints"][0]["sum"], f64::from(n));
+        }
+    }
     for marker in [
+        "gen_ai.execute_tool.exception",
+        "gen_ai.client.inference.exception",
+        "gen_ai.client.inference.operation.details",
         "session.started",
         "model.completed",
         "tool.failed",

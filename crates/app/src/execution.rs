@@ -3,7 +3,7 @@ use crate::{Application, Durable, Journal};
 use anyhow::{Context, Result, ensure};
 use std::{fs::File, path::Path};
 use tokio::fs;
-use x_agent::{Checkpoint, Handle, JsonFile, Memory, Runtime, Snapshot, Team};
+use x_agent::{Checkpoint, Handle, JsonFile, Runtime, Snapshot, Team};
 use x_kernel::{Generation, Kernel};
 
 pub(crate) struct Lease {
@@ -94,6 +94,7 @@ struct Active {
     handle: Handle,
     kernel: Kernel,
     store: Box<dyn Checkpoint>,
+    journal: Journal,
     _lock: Option<File>,
 }
 
@@ -111,17 +112,17 @@ impl Session {
         let mut kernel = Kernel::default();
         // Ephemeral application sessions also need one ledger shared by all
         // agents. Never put this on a reusable application or kernel template.
-        let journal = Some(match &durable {
+        let journal = match &durable {
             Some((store, _)) => store.journal.clone(),
             None => Journal::memory()?,
-        });
+        };
         let prepare = async {
             resources
                 .assemble(
                     &mut kernel,
                     app.key.to_string(),
                     app.worker_key.to_string(),
-                    journal,
+                    Some(journal.clone()),
                 )
                 .await?;
             let runtime = kernel
@@ -142,13 +143,14 @@ impl Session {
         };
         let (store, lock): (Box<dyn Checkpoint>, _) = match durable {
             Some((store, file)) => (Box::new(store), Some(file)),
-            None => (Box::new(Memory), None),
+            None => (Box::new(journal.clone()), None),
         };
         Ok(Self(Execution::Active(Box::new(Active {
             team,
             handle,
             kernel,
             store,
+            journal,
             _lock: lock,
         }))))
     }
@@ -188,12 +190,23 @@ impl Session {
                     handle,
                     kernel,
                     store,
+                    journal,
                     _lock,
                 } = *active;
                 // Never keep a sender alive on behalf of a disconnected caller.
                 drop(handle);
                 log::info!(target: "x_kernel", "session.started");
+                let run = journal.run();
                 let outcome = team.run(store.as_ref()).await;
+                let error = match &outcome {
+                    Err(_) => Some("runtime"),
+                    Ok(snapshot) => match &snapshot.agents[&1].status {
+                        x_agent::Status::Failed(_) => Some("failed"),
+                        x_agent::Status::Cancelled => Some("cancelled"),
+                        _ => None,
+                    },
+                };
+                run.finish_workflow(error);
                 log::info!(target: "x_kernel", "session.stopped");
                 shutdown(kernel, outcome).await
             }
