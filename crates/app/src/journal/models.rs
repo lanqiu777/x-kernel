@@ -10,24 +10,43 @@ use serde::{Deserialize, Serialize};
 /// Summary, when explicitly requested, is private to the root Studio viewer.
 #[derive(Serialize, Deserialize)]
 pub struct ModelSpan {
+    /// W3C identifier shared by spans of this execution.
     pub trace_id: String,
+    /// W3C identifier for this generation.
     pub span_id: String,
+    /// Team member that requested the generation.
     pub agent: u64,
+    /// Zero-based scheduler step for the member.
     pub turn: u64,
+    /// Zero-based generation position in that step.
     pub round: usize,
+    /// Deployment's configured model identifier.
     pub model: String,
+    /// Provider preset identifier, independent of endpoint URL.
     pub provider: String,
+    /// Wire protocol label for this deployment.
     pub protocol: String,
+    /// Whether streaming output was requested.
     pub stream: bool,
+    /// Optional reasoning effort sent to the deployment.
     pub effort: Option<String>,
+    /// Whether hosted search was requested.
     pub search: bool,
+    /// Local tool names advertised to the model for this call.
     pub tools: Vec<String>,
+    /// Unix timestamp immediately before dispatch, in milliseconds.
     pub started_ms: u64,
+    /// Unix timestamp at settlement, absent while active or interrupted.
     pub finished_ms: Option<u64>,
+    /// Elapsed milliseconds before the first nonempty streamed answer fragment.
     pub first_token_ms: Option<u64>,
+    /// Running, completed, failed or interrupted.
     pub status: String,
+    /// Redacted error category when the generation failed.
     pub error: Option<String>,
+    /// Provider counters, retaining missing values and overlapping subsets.
     pub usage: x_model::Usage,
+    /// Opt-in provider display text for the root member, omitted from CLI diagnostics.
     pub summary: Option<String>,
     /// Estimated price in millionths of a US dollar. Absent without complete rates and usage.
     pub cost_microusd: Option<u64>,

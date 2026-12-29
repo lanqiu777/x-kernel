@@ -9,10 +9,14 @@ use x_tools::Skills;
 
 pub const READ: &str = "load_skill";
 
+/// Skill catalog with the root grants and preloaded instruction text.
 #[derive(Default, Clone)]
 pub struct Library {
+    /// Discovered skill documents and references.
     pub catalog: Skills,
+    /// Ordered names authorized for on-demand use without a role override.
     pub available: Vec<String>,
+    /// Instructions loaded eagerly for agents without a role override.
     pub shared: String,
 }
 #[derive(Deserialize)]

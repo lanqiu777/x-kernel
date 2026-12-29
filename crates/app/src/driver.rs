@@ -21,9 +21,13 @@ use x_tools::Registry;
 /// Live update from a single logical generation. Coordinates match the model
 /// trace and tool timeline. Only committed history is safe to use for replay.
 pub struct StreamEvent {
+    /// Zero-based scheduler step for this agent.
     pub turn: u64,
+    /// Member emitting the update.
     pub agent: x_agent::Id,
+    /// Zero-based model call within the step.
     pub round: usize,
+    /// Live delta or end marker. Partial text is provisional until the step commits.
     pub update: x_model::Update,
 }
 
@@ -31,21 +35,37 @@ pub struct StreamEvent {
 /// A child inherits the worker deployment and receives only its role grants.
 /// Host policy and hooks run before an external effect is claimed in SQLite.
 pub struct ModelDriver {
+    /// Host guards and usage listeners for this driver.
     pub hooks: Arc<DriverHooks>,
+    /// Team-wide store for model and tool receipts. Without a shared store, agent scopes own their records.
     pub journal: Option<Journal>,
+    /// Serialized deployment identity used to reject incompatible replay.
     pub profile_key: String,
+    /// Granted skill metadata and eagerly loaded instructions.
     pub library: Library,
+    /// Context budgets and admission checks applied before each generation.
     pub policy: Policy,
+    /// Root deployment and fallback for worker calls.
     pub model: Arc<dyn Model>,
+    /// Optional model dedicated to child agents.
     pub worker: Option<Arc<dyn Model>>,
+    /// Subscriptions for live output owned by the generation.
     pub stream: Arc<Event<StreamEvent>>,
+    /// Scoped implementations filtered by the current role at dispatch.
     pub tools: Arc<Registry>,
+    /// Instructions common to all members.
     pub instructions: String,
+    /// Base generation options, subject to role overrides.
     pub options: Options,
+    /// Maximum model iterations for one action.
     pub max_calls: usize,
+    /// Global permission to create subtasks.
     pub delegate: bool,
+    /// Global permission for team coordination.
     pub team: bool,
+    /// Additional constraints keyed by the worker role.
     pub roles: Arc<BTreeMap<String, RoleConfig>>,
+    /// Depth beyond which the driver withholds delegation tools.
     pub max_depth: u32,
 }
 

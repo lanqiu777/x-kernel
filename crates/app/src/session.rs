@@ -5,12 +5,17 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use x_model::{Request, Usage};
 
+/// Host limits for fitting context, bounding tool results and admitting generations.
 #[derive(Clone, Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Policy {
+    /// Byte budget for the newest complete history suffix and optional excerpts.
     pub history_bytes: usize,
+    /// Local JSON budget for the active request and its selected history.
     pub request_bytes: usize,
+    /// Maximum serialized tool result before replacement by an omission marker.
     pub tool_bytes: usize,
+    /// Per-agent admission limit checked against settled usage.
     pub token_limit: Option<u64>,
     /// Maximum settled and reserved tokens across every agent in a journal.
     pub session_token_limit: Option<u64>,
@@ -41,6 +46,7 @@ impl Default for Policy {
 }
 
 impl Policy {
+    /// Reject inconsistent byte limits, prices and reservation settings before dispatch.
     pub fn validate(&self) -> Result<()> {
         self.validate_budget()?;
         ensure!(
@@ -56,6 +62,7 @@ impl Policy {
         );
         Ok(())
     }
+    /// Return a small omission marker when a serialized tool result exceeds its allowance.
     pub fn bound(&self, value: Value) -> Result<Value> {
         let size = serde_json::to_vec(&value)?.len();
         Ok(if size > self.tool_bytes {

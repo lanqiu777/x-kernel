@@ -23,7 +23,9 @@ pub use timeline::ToolSpan;
 /// records, private model state, provider diagnostics or system instructions.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ChatMessage {
+    /// Conversation author, either `user` or `assistant`.
     pub role: String,
+    /// User submission or committed root answer.
     pub text: String,
 }
 
@@ -215,7 +217,9 @@ impl Journal {
 
 /// Commit to SQLite first and then refresh the portable JSON snapshot.
 pub struct Durable {
+    /// Authoritative session state and external-call receipts.
     pub journal: Journal,
+    /// Portable view refreshed after the SQLite transaction commits.
     pub snapshot: JsonFile,
 }
 

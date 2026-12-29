@@ -11,14 +11,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// milliseconds. A team action is submitted, not necessarily committed by Team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ToolSpan {
+    /// Journal sequence number in dispatch order.
     pub id: u64,
+    /// Member that issued the invocation.
     pub agent: u64,
+    /// Zero-based scheduler step for this member.
     pub turn: u64,
+    /// Model round that supplied the tool call.
     pub round: u64,
+    /// Registered tool, team operation or skill loader.
     pub name: String,
+    /// One of `tool`, `skill` or `team`.
     pub kind: String,
+    /// Execution status. Team operations report submission separately from scheduler completion.
     pub status: String,
+    /// Start of the invocation in Unix milliseconds.
     pub started_ms: u64,
+    /// Settlement time in Unix milliseconds, absent for live or interrupted invocations.
     pub finished_ms: Option<u64>,
 }
 

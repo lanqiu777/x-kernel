@@ -17,7 +17,9 @@ use x_agent::{Snapshot, Status};
 /// Provenance of a durable branch. `parent` is an opaque label, never a path.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Branch {
+    /// Opaque label supplied by the host for the source session.
     pub parent: String,
+    /// Display name chosen for the new branch.
     pub name: String,
     /// One-based ordinal among visible assistant answers, not scheduler turns.
     pub answer: u64,

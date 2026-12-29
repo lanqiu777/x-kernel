@@ -1,5 +1,6 @@
 //! Assembly boundary for the reusable kernel, tools, models and team scheduler.
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 mod application;
 mod budget;
 pub use budget::Rate;
@@ -31,46 +32,70 @@ use x_kernel::{Context, Event, Kernel, Manifest, Plugin};
 use x_model::{Client, Models, Options, Profile};
 use x_tools::{Registry, ServerConfig, Skills, Tools, WorkspaceRoot, WorkspaceSnapshot};
 
+/// Per-worker restrictions. Tool and skill grants must fit within the host policy.
 #[derive(Clone, Default, Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct RoleConfig {
+    /// Replace the inherited generation options for this role.
     pub options: Option<Options>,
+    /// Text appended to the shared instructions when this role runs.
     pub instructions: String,
+    /// Subset of registered tool names visible to the worker.
     pub allow: Vec<String>,
+    /// Ordered names of skills the worker may load, including explicit dependencies.
     pub skills: Vec<String>,
+    /// Allow team coordination when the host has enabled it.
     pub team: bool,
+    /// Allow subtask delegation within the remaining nesting depth.
     pub delegate: bool,
 }
 
+/// Trusted host recipe. Use [Application::from_file] to resolve relative resource paths.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Provider deployment used by the root and by workers without an override.
     pub model: Profile,
+    /// Optional worker deployment, with independent credentials.
     pub worker: Option<Profile>,
+    /// Generation defaults for the root and workers without role-specific options.
     #[serde(default)]
     pub options: Options,
+    /// Scheduler bounds on steps, agents, depth, concurrency, mailboxes and time.
     #[serde(default)]
     pub limits: Limits,
+    /// Ordinary tools the host authorizes for this application.
     #[serde(default)]
     pub allow: Vec<String>,
+    /// Trusted MCP subprocesses to launch when the kernel mounts.
     #[serde(default)]
     pub servers: Vec<ServerConfig>,
+    /// Files available by alias in the read-only workspace snapshot.
     pub workspace: Option<x_tools::Workspace>,
+    /// Base instructions shared by the agents.
     #[serde(default)]
     pub instructions: String,
+    /// Skill documents to include eagerly for agents without a role override.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Directory containing trusted skill manifests and references.
     pub skill_root: Option<PathBuf>,
+    /// Names available for on-demand loading by agents without a role override.
     #[serde(default)]
     pub available_skills: Vec<String>,
+    /// Context limits, usage admission and optional model pricing.
     #[serde(default)]
     pub policy: Policy,
+    /// Generation count allowed within one scheduler step, including tool continuations.
     #[serde(default = "rounds")]
     pub max_calls: usize,
+    /// Permit delegation while within the scheduler's depth bound.
     #[serde(default)]
     pub delegate: bool,
+    /// Expose team operations such as messaging, joining and inspecting agents.
     #[serde(default)]
     pub team: bool,
+    /// Named child roles used to restrict workers and select their instructions.
     #[serde(default)]
     pub roles: BTreeMap<String, RoleConfig>,
 }
@@ -85,6 +110,8 @@ struct Resources {
 }
 
 impl Config {
+    /// Replace the installed graph and return the old generation for cleanup.
+    /// Shared budgets require [Config::mount_with_journal].
     pub async fn mount(
         self,
         kernel: &mut Kernel,
@@ -92,6 +119,9 @@ impl Config {
     ) -> Result<Option<x_kernel::Generation>> {
         self.mount_with_journal(kernel, key, None).await
     }
+    /// Mount the graph with an optional journal shared by one team.
+    /// Callers own exclusive access to the journal and must shut down
+    /// any returned generation.
     pub async fn mount_with_journal(
         self,
         kernel: &mut Kernel,
