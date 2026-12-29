@@ -143,7 +143,7 @@ fn batch_flush_correlates_three_signals() -> Result<()> {
         assert!(!metrics.contains(key));
     }
     for marker in [
-        "invoke_agent",
+        "invoke_workflow",
         "chat model-v2",
         "execute_tool read_file",
         "gen_ai.usage.input_tokens",
@@ -153,9 +153,9 @@ fn batch_flush_correlates_three_signals() -> Result<()> {
         assert!(spans.contains(marker), "missing {marker}");
     }
     for marker in [
-        "gen_ai.client.operation.duration",
-        "gen_ai.client.token.usage",
-        "x_kernel.tool.duration",
+        "gen_ai.client.inference.duration",
+        "gen_ai.client.inference.usage.input_tokens",
+        "gen_ai.execute_tool.duration",
     ] {
         assert!(metrics.contains(marker), "missing {marker}");
     }

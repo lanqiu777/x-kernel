@@ -9,12 +9,13 @@
 
 mod export;
 mod logs;
+mod metrics;
 mod spans;
 mod steps;
 
 use anyhow::{Context, Result};
 use log::LevelFilter;
-use opentelemetry::{metrics::Histogram, trace::TracerProvider};
+use opentelemetry::trace::TracerProvider;
 use opentelemetry_sdk::{
     logs::{SdkLogger, SdkLoggerProvider},
     metrics::SdkMeterProvider,
@@ -24,10 +25,20 @@ pub use spans::{Call, Run};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
-const SCOPE: &str = "x-kernel";
+/// GenAI semantic conventions used by all three OTLP signal scopes.
+pub const GENAI_SCHEMA: &str = "https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev";
+fn scope() -> opentelemetry::InstrumentationScope {
+    opentelemetry::InstrumentationScope::builder("x-kernel")
+        .with_version(env!("CARGO_PKG_VERSION"))
+        .with_schema_url(GENAI_SCHEMA)
+        .build()
+}
 static SIGNALS: OnceLock<Signals> = OnceLock::new();
-static LOCAL: LazyLock<SdkTracer> =
-    LazyLock::new(|| SdkTracerProvider::builder().build().tracer(SCOPE));
+static LOCAL: LazyLock<SdkTracer> = LazyLock::new(|| {
+    SdkTracerProvider::builder()
+        .build()
+        .tracer_with_scope(scope())
+});
 
 struct Signals {
     console: LevelFilter,
@@ -40,11 +51,7 @@ struct Remote {
     metrics: SdkMeterProvider,
     tracer: SdkTracer,
     logger: SdkLogger,
-    decisions: opentelemetry::metrics::Counter<u64>,
-    inbox: Histogram<u64>,
-    latency: Histogram<f64>,
-    tokens: Histogram<u64>,
-    tool_latency: Histogram<f64>,
+    instruments: metrics::Instruments,
 }
 
 fn tracer() -> &'static SdkTracer {

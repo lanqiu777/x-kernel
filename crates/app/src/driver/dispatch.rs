@@ -54,7 +54,7 @@ impl ModelDriver {
         let name = profile.map_or("custom", |p| p.model.as_str());
         let stream = req.options.stream;
         let quote = self.policy.quote(profile)?;
-        let span = db.run().model(agent, turn, round, &provider, name, stream);
+        let mut span = db.run().model(agent, turn, round, &provider, name, stream);
         let mut row = ModelSpan {
             trace_id: span.trace_id(),
             span_id: span.span_id(),
@@ -88,21 +88,27 @@ impl ModelDriver {
         let start = Instant::now();
         let display = agent == 1 && req.options.reasoning_summary;
         let result = model
-            .generate(req, &mut |update| {
-                match &update {
-                    Update::Text(s) if !s.is_empty() && stream && row.first_token_ms.is_none() => {
-                        row.first_token_ms = Some(start.elapsed().as_millis() as u64);
+            .generate_observed(
+                req,
+                &mut |update| {
+                    match &update {
+                        Update::Text(s)
+                            if !s.is_empty() && stream && row.first_token_ms.is_none() =>
+                        {
+                            row.first_token_ms = Some(start.elapsed().as_millis() as u64);
+                        }
+                        Update::ReasoningSummary(_) if !display => return,
+                        _ => {}
                     }
-                    Update::ReasoningSummary(_) if !display => return,
-                    _ => {}
-                }
-                self.stream.emit(&StreamEvent {
-                    agent,
-                    turn,
-                    round,
-                    update,
-                });
-            })
+                    self.stream.emit(&StreamEvent {
+                        agent,
+                        turn,
+                        round,
+                        update,
+                    });
+                },
+                &mut || span.chunk(),
+            )
             .await;
         row.finished_ms = Some(now());
         match &result {
@@ -119,7 +125,23 @@ impl ModelDriver {
                 row.error = Some(category(error).into());
             }
         }
-        span.finish(result.is_ok(), row.usage.input, row.usage.output);
+        let reply = result.as_ref().ok();
+        span.metadata(
+            req.options.max_tokens,
+            req.options.effort.as_deref().filter(|e| *e != "none"),
+            reply.and_then(|r| r.response_id.as_deref()),
+        );
+        span.breakdown(
+            row.usage.cached_input,
+            reply.and_then(|r| r.usage["cache_creation_input_tokens"].as_u64()),
+            row.usage.reasoning,
+            row.cost_microusd,
+        );
+        span.outcome(
+            result.as_ref().err().map(category),
+            row.usage.input,
+            row.usage.output,
+        );
         // Observability must never prevent settlement of a successful call.
         if db.record_model(&row).await.is_err() {
             log::warn!(target: "x_kernel", "model.record_failed");

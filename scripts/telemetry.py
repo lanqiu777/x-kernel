@@ -47,8 +47,8 @@ def verify(packets, stderr, token, models, schedule):
     metrics = {m["name"] for m in records(packets, "metrics", "metrics")}
     local = [json.loads(line) for line in stderr.splitlines() if line.startswith("{")]
     assert "session.started" in {event["event"] for event in local}
-    assert {"gen_ai.client.operation.duration", "x_kernel.tool.duration"} <= metrics
-    root, = [s for s in spans if s["name"].startswith("invoke_agent ")]
+    assert {"gen_ai.client.inference.duration", "gen_ai.execute_tool.duration"} <= metrics
+    root, = [s for s in spans if s["name"].startswith("invoke_workflow ")]
     calls = [s for s in spans if s["name"].startswith(("chat ", "execute_tool "))]
     assert any(s["name"].startswith("chat ") for s in calls)
     assert len([s for s in calls if s["name"] == "execute_tool workspace_read"]) == 2
@@ -56,7 +56,7 @@ def verify(packets, stderr, token, models, schedule):
         (s["traceId"], s["spanId"]) for s in calls if s["name"].startswith("chat ")
     }
     assert {"x_kernel.scheduler.decisions", "x_kernel.scheduler.inbox"} <= metrics
-    steps = {s["spanId"]: s for s in spans if s["name"] == "agent.step"}
+    steps = {s["spanId"]: s for s in spans if s["name"].startswith("invoke_agent ")}
     launches = [row for row in schedule if row["kind"] == "dispatch"]
     assert len(steps) == len(launches) == 4
     assert all(s["parentSpanId"] == root["spanId"] for s in steps.values())

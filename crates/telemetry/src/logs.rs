@@ -68,3 +68,42 @@ pub(super) fn emit(level: Level, event: &'static str, span: Option<&SpanContext>
         remote.logger.emit(record);
     }
 }
+
+pub(super) fn exception(name: &'static str, cx: &SpanContext, category: &'static str) {
+    let Some(remote) = SIGNALS.get().and_then(|s| s.remote.as_ref()) else {
+        return;
+    };
+    let mut record = remote.logger.create_log_record();
+    record.set_event_name(name);
+    record.set_timestamp(SystemTime::now());
+    record.set_trace_context(cx.trace_id(), cx.span_id(), Some(cx.trace_flags()));
+    record.set_severity_number(Severity::Warn);
+    record.set_severity_text("WARN");
+    record.add_attribute("exception.type", category);
+    remote.logger.emit(record);
+}
+
+/// Emit only the whitelisted GenAI metadata; never attach input/output content.
+pub(super) fn inference(cx: &SpanContext, fields: &[opentelemetry::KeyValue]) {
+    use opentelemetry::Value;
+    let Some(remote) = SIGNALS.get().and_then(|s| s.remote.as_ref()) else {
+        return;
+    };
+    let mut record = remote.logger.create_log_record();
+    record.set_timestamp(SystemTime::now());
+    record.set_event_name("gen_ai.client.inference.operation.details");
+    record.set_trace_context(cx.trace_id(), cx.span_id(), Some(cx.trace_flags()));
+    record.set_severity_number(Severity::Debug);
+    record.set_severity_text("DEBUG");
+    for field in fields {
+        let key = field.key.clone();
+        match &field.value {
+            Value::String(v) => record.add_attribute(key, v.to_string()),
+            Value::I64(v) => record.add_attribute(key, *v),
+            Value::F64(v) => record.add_attribute(key, *v),
+            Value::Bool(v) => record.add_attribute(key, *v),
+            _ => {}
+        }
+    }
+    remote.logger.emit(record);
+}

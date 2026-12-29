@@ -52,6 +52,14 @@ impl Model for Client {
     }
 
     async fn generate(&self, r: &Request, emit: &mut (dyn FnMut(Update) + Send)) -> Result<Reply> {
+        self.generate_observed(r, emit, &mut || {}).await
+    }
+    async fn generate_observed(
+        &self,
+        r: &Request,
+        emit: &mut (dyn FnMut(Update) + Send),
+        chunk_ready: &mut (dyn FnMut() + Send),
+    ) -> Result<Reply> {
         let p = &self.profile;
         let body = p.compile(r)?;
         let method = if r.options.stream {
@@ -129,7 +137,7 @@ impl Model for Client {
             total += bytes.len();
             ensure!(total <= 16 * 1024 * 1024, "model response too large");
             if r.options.stream {
-                decoder.push(&bytes, emit)?;
+                decoder.push_observed(&bytes, emit, chunk_ready)?;
             } else {
                 data.extend_from_slice(&bytes);
             }

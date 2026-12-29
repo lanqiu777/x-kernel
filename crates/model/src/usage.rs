@@ -23,7 +23,7 @@ impl Reply {
                 .iter()
                 .find_map(|path| self.usage.pointer(path)?.as_u64())
         };
-        Usage {
+        let mut usage = Usage {
             input: lookup(&["/input_tokens", "/prompt_tokens", "/promptTokenCount"]),
             output: lookup(&[
                 "/output_tokens",
@@ -43,6 +43,25 @@ impl Reply {
                 "/thoughtsTokenCount",
             ]),
             total: lookup(&["/total_tokens", "/totalTokenCount"]),
+        };
+        // These protocols break out billable tokens that other providers
+        // already include in their input/output totals.
+        match self.protocol {
+            crate::Protocol::Messages => {
+                usage.input = usage
+                    .input
+                    .and_then(|n| n.checked_add(usage.cached_input.unwrap_or(0)))
+                    .and_then(|n| {
+                        n.checked_add(lookup(&["/cache_creation_input_tokens"]).unwrap_or(0))
+                    });
+            }
+            crate::Protocol::Gemini => {
+                usage.output = usage
+                    .output
+                    .and_then(|n| n.checked_add(usage.reasoning.unwrap_or(0)));
+            }
+            _ => {}
         }
+        usage
     }
 }

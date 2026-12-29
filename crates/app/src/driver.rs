@@ -201,8 +201,11 @@ impl ModelDriver {
                     self.hooks
                         .before
                         .check(&invocation(Operation::Team(call.name.clone())))?;
-                    let span =
-                        fresh.then(|| db.run().tool(step.agent, step.turn, round, &call.name));
+                    let span = fresh.then(|| {
+                        db.run()
+                            .tool(step.agent, step.turn, round, &call.name)
+                            .with_call_id(&call.id)
+                    });
                     let team = (round, call.name.clone());
                     req.turns
                         .push(Turn::new(reply, vec![json!({"submitted":true})])?);
@@ -242,7 +245,10 @@ impl ModelDriver {
                         serde_json::to_string(call)?,
                         self.policy.shared().then(|| quote.clone()),
                         async {
-                            let span = db.run().tool(step.agent, step.turn, round, &call.name);
+                            let span = db
+                                .run()
+                                .tool(step.agent, step.turn, round, &call.name)
+                                .with_call_id(&call.id);
                             let raw = if call.name == library::READ {
                                 self.read_skill(&agent, call).await
                             } else {

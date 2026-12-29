@@ -1,6 +1,6 @@
 //! Separate collector transport. The SDK's batch processors own synchronous
 //! worker threads. Neither model credentials nor a model HTTP client is reused.
-use super::{Remote, SCOPE};
+use super::{Remote, metrics::Instruments, scope};
 use anyhow::{Result, ensure};
 use opentelemetry::{logs::LoggerProvider, metrics::MeterProvider, trace::TracerProvider};
 use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
@@ -101,42 +101,14 @@ pub(super) fn build(service: &'static str, base: &str) -> Result<Remote> {
         .with_resource(resource)
         .with_periodic_exporter(exporter!(MetricExporter, "metrics"))
         .build();
-    let meter = metrics.meter(SCOPE);
-    // The SDK defaults group short calls together. Use seconds throughout,
-    // covering local tools and slow model streams without high-cardinality IDs.
-    let durations = vec![
-        0.001, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48,
-        40.96, 81.92, 163.84, 327.68,
-    ];
-    let latency = meter
-        .f64_histogram("gen_ai.client.operation.duration")
-        .with_boundaries(durations.clone())
-        .with_unit("s")
-        .build();
-    let tool_latency = meter
-        .f64_histogram("x_kernel.tool.duration")
-        .with_boundaries(durations)
-        .with_unit("s")
-        .build();
-    let tokens = meter
-        .u64_histogram("gen_ai.client.token.usage")
-        .with_boundaries((0..=22).map(|n| f64::from(1 << n)).collect())
-        .with_unit("{token}")
-        .build();
+    let instruments = Instruments::new(metrics.meter_with_scope(scope()));
     Ok(Remote {
-        logger: logs.logger(SCOPE),
-        tracer: trace.tracer(SCOPE),
+        logger: logs.logger_with_scope(scope()),
+        tracer: trace.tracer_with_scope(scope()),
         trace,
         logs,
         metrics,
-        decisions: meter.u64_counter("x_kernel.scheduler.decisions").build(),
-        inbox: meter
-            .u64_histogram("x_kernel.scheduler.inbox")
-            .with_boundaries(vec![0., 1., 2., 4., 8., 16., 32., 64., 128., 256.])
-            .build(),
-        latency,
-        tokens,
-        tool_latency,
+        instruments,
     })
 }
 

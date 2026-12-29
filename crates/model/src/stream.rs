@@ -65,6 +65,14 @@ impl Decoder {
 
     /// Consume arbitrary byte chunks and emit provisional deltas as frames complete.
     pub fn push(&mut self, bytes: &[u8], emit: &mut dyn FnMut(Update)) -> Result<()> {
+        self.push_observed(bytes, emit, &mut || {})
+    }
+    pub(crate) fn push_observed(
+        &mut self,
+        bytes: &[u8],
+        emit: &mut dyn FnMut(Update),
+        chunk: &mut dyn FnMut(),
+    ) -> Result<()> {
         for b in bytes {
             self.size += 1;
             ensure!(
@@ -90,6 +98,9 @@ impl Decoder {
                     continue;
                 }
                 let v: Value = serde_json::from_str(&raw)?;
+                if crate::chunks::output(self.protocol, &v) {
+                    chunk();
+                }
                 self.consume(v, emit)?;
             } else if let Some(s) = line.strip_prefix("data:") {
                 self.lines.push(s.trim_start().to_owned());

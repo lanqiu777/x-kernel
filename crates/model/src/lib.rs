@@ -1,6 +1,7 @@
 //! Explicit endpoint profiles. No global history or implicit cross-provider fallback.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+mod chunks;
 mod compile;
 pub mod discovery;
 mod history;
@@ -219,6 +220,17 @@ pub trait Model: Send + Sync {
     /// Custom transports can leave it unspecified. Do not log endpoint URLs.
     fn deployment(&self) -> Option<&Profile> {
         None
+    }
+
+    /// Observe decoded output-bearing stream events without exposing their contents.
+    /// Transports unable to identify chunk boundaries should not infer them from text callbacks.
+    async fn generate_observed(
+        &self,
+        r: &Request,
+        emit: &mut (dyn FnMut(Update) + Send),
+        _chunk: &mut (dyn FnMut() + Send),
+    ) -> Result<Reply> {
+        self.generate(r, emit).await
     }
 
     /// Generate one complete reply. Stream callbacks receive previews only.
