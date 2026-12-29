@@ -10,12 +10,14 @@ use tokio_util::sync::CancellationToken;
 
 type Command = (Control, oneshot::Sender<Result<()>>);
 
+/// Cloneable control channel. Dropping the last handle allows an idle team to return.
 #[derive(Clone)]
 pub struct Handle {
     tx: mpsc::Sender<Command>,
     updates: watch::Receiver<Snapshot>,
 }
 impl Handle {
+    /// Queue a command and wait for the scheduler to checkpoint the result. Run [Team::run] concurrently.
     pub async fn send(&self, control: Control) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -24,11 +26,13 @@ impl Handle {
             .map_err(|_| anyhow!("run closed"))?;
         rx.await?
     }
+    /// Subscribe to the latest saved state. Slow subscribers may skip intermediate versions.
     pub fn subscribe(&self) -> watch::Receiver<Snapshot> {
         self.updates.clone()
     }
 }
 
+/// Single-writer scheduler owning one team snapshot and a bounded command queue.
 pub struct Team {
     runtime: Runtime,
     state: Snapshot,
@@ -36,6 +40,7 @@ pub struct Team {
     updates: watch::Sender<Snapshot>,
 }
 impl Runtime {
+    /// Validate a new or recovered snapshot and allocate fresh control channels for a single run.
     pub fn team(&self, mut state: Snapshot) -> Result<(Team, Handle)> {
         // Legacy v1 snapshots predate explicit roles.
         for a in state.agents.values_mut() {

@@ -3,15 +3,23 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Stable identifier within a team. The root always has ID 1.
 pub type Id = u64;
+/// Admission limits shared by all members. Restoring a team preserves steps already spent.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
+    /// Maximum concurrent driver futures.
     pub parallel: usize,
+    /// Maximum member count, including the root and terminal members.
     pub agents: usize,
+    /// Maximum nesting depth, with zero disabling children.
     pub depth: u32,
+    /// Total scheduler dispatch budget. An interrupted reservation counts once across restarts.
     pub steps: u64,
+    /// Ordinary message capacity per member. Extra slots are reserved for scheduler receipts and child outcomes.
     pub inbox: usize,
+    /// Deadline in milliseconds for one driver future, including any awaited tools.
     pub timeout_ms: u64,
 }
 impl Default for Limits {
@@ -27,6 +35,7 @@ impl Default for Limits {
     }
 }
 impl Limits {
+    /// Reject unbounded empty limits or mailboxes too small for the configured team.
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.parallel > 0
@@ -40,84 +49,133 @@ impl Limits {
     }
 }
 
+/// Input queued by the host or scheduler. Each committed step consumes the prefix it was given.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Message {
+    /// Text sent by the host to this member.
     User(String),
+    /// A visible peer's identifier and message.
     Peer(Id, String),
+    /// Direct child's final state delivered to its supervisor.
     Child(Id, Status),
+    /// Result of a coordination request, such as spawning or listing members.
     Team(TeamEvent),
 }
+/// Member lifecycle. The independent pause flag can block the next dispatch.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Status {
+    /// Eligible for work, possibly already in flight.
     Ready,
+    /// Suspended until a message arrives.
     Waiting,
+    /// Waiting for live children. New steering may wake the member before all children finish.
     Joining,
+    /// Committed final answer, which may contain private content.
     Done(String),
+    /// Private diagnostic for a failed step or exhausted limit.
     Failed(String),
+    /// Execution stopped and further delivery disabled.
     Cancelled,
 }
 impl Status {
+    /// Whether the member has finished successfully, failed or been cancelled.
     pub fn terminal(&self) -> bool {
         matches!(self, Self::Done(_) | Self::Failed(_) | Self::Cancelled)
     }
 }
 
+/// State of one team member. A driver receives a copy with only the dispatched inbox prefix.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
+    /// Stable member identifier for this team.
     pub id: Id,
+    /// Direct supervisor, absent only on the root.
     pub parent: Option<Id>,
+    /// Number of parent links to the root.
     pub depth: u32,
+    /// Original work assignment, independent of later steering.
     pub task: String,
+    /// Role used to select driver permissions and instructions.
     #[serde(default)]
     pub role: String,
     /// Driver-owned state, published only at the same boundary as its action.
     #[serde(default)]
     pub memory: serde_json::Value,
+    /// Current lifecycle stage.
     pub status: Status,
+    /// Queued messages in delivery order. A driver sees only its reservation.
     pub inbox: Vec<Message>,
+    /// Previously consumed input, including any history inherited on fork.
     pub history: Vec<Message>,
+    /// Whether dispatch of new work for this member is suspended.
     pub paused: bool,
+    /// Number of committed turns. Also the zero-based index of the next turn.
     pub turns: u64,
 }
 
+/// Child specification for [Action::Fork]. Role selection is inherited from the parent, or `worker` under the root.
 #[derive(Debug)]
 pub struct Child {
+    /// Initial work assignment for this child.
     pub task: String,
+    /// Copy the parent's consumed messages at creation. Private driver memory stays separate.
     pub inherit: bool,
 }
+/// One step's proposed state transition, applied by the scheduler after the driver returns.
 #[derive(Debug)]
 pub enum Action {
+    /// Propose a final answer. New steering takes precedence and live children must finish first.
     Finish(String),
+    /// Suspend until a new message arrives, unless already steered during this step.
     Wait,
+    /// Request another dispatch without waiting for a message.
     Continue,
+    /// Create children as one batch and wait for them unless new input is already queued.
     Fork(Vec<Child>),
+    /// Wait for all live children or receive [TeamEvent::Joined] if none remain.
     Join,
+    /// Send text to a parent, sibling or direct child and receive a delivery receipt.
     Send(Id, String),
+    /// Create role-specific children atomically and continue with their IDs in a receipt.
     Spawn(Vec<Assignment>),
+    /// Request summaries for the member and its immediate family.
     List,
+    /// Look up one visible member by ID.
     Inspect(Id),
+    /// Cancel a direct child and its active descendants.
     Cancel(Id),
+    /// Publish driver-owned JSON memory with one non-nested action in the same transition.
     Record(serde_json::Value, Box<Action>),
 }
+/// Host operations submitted through [crate::Handle::send].
 #[derive(Debug)]
 pub enum Control {
+    /// Enqueue user steering for a live member, waking a waiting recipient.
     User(Id, String),
+    /// Prevent new work from starting. Any in-flight step can still commit.
     Pause(Id),
+    /// Clear the pause flag. A waiting member may still require a message.
     Resume(Id),
+    /// Cancel the target and its live descendants, dropping in-flight driver futures.
     Cancel(Id),
 }
 
+/// Durable team state including mailboxes and private memory. Store only in a trusted location.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// On-disk schema version accepted by [crate::Runtime::team].
     pub version: u32,
+    /// All members in stable ID order, including completed ones.
     pub agents: BTreeMap<Id, Agent>,
     /// Persisted reservations. Values are the inbox prefix visible at launch.
     /// The remainder is steering for the next turn, even after a restart.
     #[serde(default)]
     pub in_flight: BTreeMap<Id, usize>,
+    /// Dispatches consumed or reserved, including steps that failed or were cancelled.
     pub steps: u64,
 }
 impl Snapshot {
+    /// Build an empty team with a single ready root assigned the supplied task.
     pub fn new(task: impl Into<String>) -> Self {
         let root = Agent {
             id: 1,
@@ -139,6 +197,7 @@ impl Snapshot {
             in_flight: BTreeMap::new(),
         }
     }
+    /// Return true when all members are terminal, including unsuccessful outcomes.
     pub fn complete(&self) -> bool {
         self.agents.values().all(|a| a.status.terminal())
     }

@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use std::path::PathBuf;
 use tokio::{fs, io::AsyncWriteExt};
 
+/// Persistence boundary for the scheduler. A save failure stops the run before the pending acknowledgement.
 #[async_trait]
 pub trait Checkpoint: Send + Sync {
     /// Persist a consistent point before sending acknowledgements or launching jobs.
@@ -15,6 +16,7 @@ pub trait Checkpoint: Send + Sync {
         self.save(state).await
     }
 }
+/// No-op checkpoint for ephemeral execution. No state is retained for restart.
 pub struct Memory;
 #[async_trait]
 impl Checkpoint for Memory {
@@ -26,6 +28,7 @@ impl Checkpoint for Memory {
 /// Single writer per path. Never share a checkpoint between simultaneous runs.
 pub struct JsonFile(pub PathBuf);
 impl JsonFile {
+    /// Deserialize a saved snapshot. [crate::Runtime::team] validates it against the current limits.
     pub async fn load(&self) -> Result<Snapshot> {
         serde_json::from_slice(&fs::read(&self.0).await?).context("invalid team snapshot")
     }

@@ -4,10 +4,13 @@ use crate::{Agent, Id, Limits, Message, Snapshot, Status};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+/// One requested child of [crate::Action::Spawn]. New children start with empty history.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assignment {
+    /// Nonblank task text of at most 65,536 UTF-8 bytes.
     pub task: String,
+    /// Worker role, defaulting to `worker`. Only the root may choose a different role.
     #[serde(default = "worker")]
     pub role: String,
 }
@@ -16,6 +19,7 @@ fn worker() -> String {
     "worker".into()
 }
 
+/// Accept nonempty ASCII worker names of up to 64 letters, digits, underscores or hyphens, reserving `root`.
 pub fn valid_role(role: &str) -> bool {
     role != "root"
         && !role.is_empty()
@@ -25,13 +29,20 @@ pub fn valid_role(role: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+/// Privacy-preserving member metadata for inspection, without task, messages or private results.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentInfo {
+    /// Member identifier within this snapshot.
     pub id: Id,
+    /// Direct supervisor, absent for the root.
     pub parent: Option<Id>,
+    /// Role chosen at creation.
     pub role: String,
+    /// Lifecycle label without answer or failure payload.
     pub status: String,
+    /// Whether the scheduler is withholding new dispatches.
     pub paused: bool,
+    /// Number of committed steps.
     pub turns: u64,
 }
 
@@ -57,13 +68,20 @@ impl From<&Agent> for AgentInfo {
     }
 }
 
+/// Scheduler receipt delivered to the requesting member's mailbox.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum TeamEvent {
+    /// Assigned member IDs in the requested order.
     Spawned(Vec<Id>),
+    /// Visible members matching a list or inspection request.
     Agents(Vec<AgentInfo>),
+    /// A message was enqueued at this recipient. Reading it can happen later.
     Sent(Id),
+    /// The scheduler cancelled this direct child and its live descendants.
     Cancelled(Id),
+    /// A join was requested with no remaining live children.
     Joined,
+    /// A rejected operation returned to the driver for handling.
     Rejected(String),
 }
 
