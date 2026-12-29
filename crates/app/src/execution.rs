@@ -109,7 +109,12 @@ impl Session {
         previous: Option<(usize, String)>,
     ) -> Result<Self> {
         let mut kernel = Kernel::default();
-        let journal = durable.as_ref().map(|(store, _)| store.journal.clone());
+        // Ephemeral application sessions also need one ledger shared by all
+        // agents. Never put this on a reusable application or kernel template.
+        let journal = Some(match &durable {
+            Some((store, _)) => store.journal.clone(),
+            None => Journal::memory()?,
+        });
         let prepare = async {
             resources
                 .assemble(

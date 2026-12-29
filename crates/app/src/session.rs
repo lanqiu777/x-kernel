@@ -12,6 +12,16 @@ pub struct Policy {
     pub request_bytes: usize,
     pub tool_bytes: usize,
     pub token_limit: Option<u64>,
+    /// Maximum settled and reserved tokens across every agent in a journal.
+    pub session_token_limit: Option<u64>,
+    /// Admission limit in millionths of a US dollar.
+    pub session_cost_limit_microusd: Option<u64>,
+    /// Operator estimate held for each outstanding request when limits apply.
+    pub reserve_tokens: u64,
+    /// Optional exact provider/model prices.
+    pub rates: Vec<crate::Rate>,
+    /// Space reserved for extracts of evicted exchanges. Zero disables extracts.
+    pub summary_bytes: usize,
 }
 
 impl Default for Policy {
@@ -21,12 +31,23 @@ impl Default for Policy {
             request_bytes: 1024 * 1024,
             tool_bytes: 64 * 1024,
             token_limit: None,
+            session_token_limit: None,
+            session_cost_limit_microusd: None,
+            reserve_tokens: 0,
+            rates: vec![],
+            summary_bytes: 0,
         }
     }
 }
 
 impl Policy {
     pub fn validate(&self) -> Result<()> {
+        self.validate_budget()?;
+        ensure!(
+            self.summary_bytes == 0
+                || (128..=self.history_bytes.min(65536)).contains(&self.summary_bytes),
+            "summary_bytes outside history budget"
+        );
         ensure!(
             self.history_bytes <= self.request_bytes
                 && (128..=self.request_bytes).contains(&self.tool_bytes)
@@ -44,10 +65,8 @@ impl Policy {
         })
     }
 
-    /// Only previous exchanges may be evicted. Current inputs and paired
-    /// results are mandatory. The size is a local JSON budget, not wire bytes.
-    pub fn prepare(&self, profile: &str, req: &mut Request) -> Result<String> {
-        let active = serde_json::to_vec(&(
+    fn active(&self, req: &Request) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(&(
             &req.instructions,
             &req.prompt,
             &req.tools,
@@ -55,9 +74,19 @@ impl Policy {
             &req.turns,
         ))?;
         ensure!(
-            active.len() <= self.request_bytes,
+            bytes.len() <= self.request_bytes,
             "active request exceeds context budget"
         );
+        Ok(bytes)
+    }
+    pub(crate) fn remaining(&self, req: &Request) -> Result<usize> {
+        Ok(self.request_bytes - self.active(req)?.len())
+    }
+
+    /// Only previous exchanges may be evicted. Current inputs and paired
+    /// results are mandatory. The size is a local JSON budget, not wire bytes.
+    pub fn prepare(&self, profile: &str, req: &mut Request) -> Result<String> {
+        let active = self.active(req)?;
         let mut remaining = self.request_bytes - active.len();
         let mut keep = 0;
         let mut key = Sha256::new();
@@ -75,6 +104,19 @@ impl Policy {
         req.history.drain(..req.history.len() - keep);
         Ok(format!("{:x}", key.finalize()))
     }
+}
+
+/// Diagnostics for one fitted context. No user or model text is recorded.
+#[derive(Default, Serialize, Deserialize, Copy, Clone, Debug)]
+pub struct ContextStats {
+    /// Number of prior exchanges replayed intact.
+    pub retained: usize,
+    /// Number excluded from intact replay, including compressed ones.
+    pub omitted: usize,
+    /// Number represented by short excerpts.
+    pub compressed: usize,
+    /// Added bytes charged to the local JSON budget.
+    pub summary_bytes: usize,
 }
 
 #[derive(Default, Serialize, Deserialize)]

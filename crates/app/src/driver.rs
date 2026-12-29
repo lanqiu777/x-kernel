@@ -117,7 +117,7 @@ impl ModelDriver {
             turn: agent.turns,
         };
         let mut req = self.prepare(&agent)?;
-        req.history = db.history(step, self.policy.history_bytes).await?;
+        let original_prompt = req.prompt.clone();
         let mut accounting: Accounting = if agent.memory.is_null() {
             Accounting::default()
         } else {
@@ -128,8 +128,13 @@ impl ModelDriver {
         } else {
             self.worker.as_ref().unwrap_or(&self.model)
         };
+        let quote = self.policy.quote(model.deployment())?;
         for round in 0..self.max_calls {
             accounting.check(&self.policy)?;
+            req.prompt.clone_from(&original_prompt);
+            let context = db
+                .render_context(step, &self.policy, model.deployment(), &mut req)
+                .await?;
             let key = self.policy.prepare(&self.profile_key, &mut req)?;
             let invocation = |operation| Invocation {
                 agent: agent.id,
@@ -142,9 +147,10 @@ impl ModelDriver {
             self.hooks.before.check(&model_call)?;
             let mut fresh = false;
             let reply = db
-                .once(step, Site::Model(round), key, async {
+                .model_once(step, round, key, quote.clone(), async {
                     fresh = true;
-                    self.generate(db, step, round, model.as_ref(), &req).await
+                    self.generate(db, step, round, model.as_ref(), &req, context)
+                        .await
                 })
                 .await?;
             let usage = reply.tokens();
@@ -152,8 +158,12 @@ impl ModelDriver {
             accounting.record(usage);
             if reply.calls.is_empty() {
                 let action = Action::Finish(reply.text.clone());
-                db.remember(step, Exchange::new(req.prompt, req.turns, reply)?, None)
-                    .await?;
+                db.remember(
+                    step,
+                    Exchange::new(original_prompt, req.turns, reply)?,
+                    None,
+                )
+                .await?;
                 return Ok(Action::Record(
                     serde_json::to_value(accounting)?,
                     Box::new(action),
@@ -176,8 +186,12 @@ impl ModelDriver {
                     let team = (round, call.name.clone());
                     req.turns
                         .push(Turn::new(reply, vec![json!({"submitted":true})])?);
-                    db.remember(step, Exchange::tools(req.prompt, req.turns)?, Some(team))
-                        .await?;
+                    db.remember(
+                        step,
+                        Exchange::tools(original_prompt, req.turns)?,
+                        Some(team),
+                    )
+                    .await?;
                     if let Some(span) = span {
                         span.finish(true, None, None);
                     }
@@ -198,7 +212,7 @@ impl ModelDriver {
                 };
                 self.hooks.before.check(&invocation(operation))?;
                 let value = db
-                    .once(
+                    .tool_once(
                         step,
                         Site::Tool {
                             round,
@@ -206,6 +220,7 @@ impl ModelDriver {
                             name: call.name.clone(),
                         },
                         serde_json::to_string(call)?,
+                        self.policy.shared().then(|| quote.clone()),
                         async {
                             let span = db.run().tool(step.agent, step.turn, round, &call.name);
                             let raw = if call.name == library::READ {

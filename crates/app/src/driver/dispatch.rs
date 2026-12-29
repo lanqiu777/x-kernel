@@ -45,6 +45,7 @@ impl ModelDriver {
         round: usize,
         model: &dyn Model,
         req: &Request,
+        context: crate::ContextStats,
     ) -> Result<Reply> {
         let Step { agent, turn } = step;
         let profile = model.deployment();
@@ -52,6 +53,7 @@ impl ModelDriver {
         let protocol = identifier(profile.map(|p| p.protocol));
         let name = profile.map_or("custom", |p| p.model.as_str());
         let stream = req.options.stream;
+        let quote = self.policy.quote(profile)?;
         let span = db.run().model(agent, turn, round, &provider, name, stream);
         let mut row = ModelSpan {
             trace_id: span.trace_id(),
@@ -73,6 +75,10 @@ impl ModelDriver {
             error: None,
             usage: Default::default(),
             summary: None,
+            context,
+            cost_microusd: None,
+            session_token_limit: self.policy.session_token_limit,
+            session_cost_limit_microusd: self.policy.session_cost_limit_microusd,
         };
         // The private claim is already durable. Diagnostic storage failure
         // must not strand that claim before dispatch.
@@ -103,6 +109,7 @@ impl ModelDriver {
             Ok(reply) => {
                 row.status = "completed".into();
                 row.usage = reply.tokens();
+                row.cost_microusd = quote.cost(row.usage);
                 if display {
                     row.summary = reply.reasoning_summary().map(String::from);
                 }

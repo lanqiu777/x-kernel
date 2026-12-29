@@ -205,6 +205,10 @@ impl Application {
         let accounting: Accounting = serde_json::from_value(root.memory.clone())?;
         accounting.check(&self.config.policy)?;
         let (store, lock) = lease.open()?;
+        store
+            .journal
+            .check_budget(self.config.policy.quote(Some(&self.config.model))?)
+            .await?;
         let history = store
             .journal
             .history(
@@ -213,6 +217,7 @@ impl Application {
                     turn: root.turns,
                 },
                 self.config.policy.history_bytes,
+                self.config.policy.summary_bytes > 0,
             )
             .await?;
         ensure!(

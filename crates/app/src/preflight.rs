@@ -61,6 +61,15 @@ impl Config {
             let options = role
                 .and_then(|r| r.options.as_ref())
                 .unwrap_or(&self.options);
+            self.policy.quote(Some(profile))?;
+            ensure!(
+                self.policy.summary_bytes == 0 || !profile.continuation,
+                "local compression requires client-managed history"
+            );
+            ensure!(
+                !self.policy.shared() || options.retries == 0,
+                "shared budget requires retries disabled"
+            );
             let allow = role.map_or(&self.allow, |r| &r.allow);
             let skills = role.map_or(&self.available_skills, |r| &r.skills);
             ensure!(

@@ -1,6 +1,8 @@
 //! Assembly boundary for the reusable kernel, tools, models and team scheduler.
 #![forbid(unsafe_code)]
 mod application;
+mod budget;
+pub use budget::Rate;
 mod driver;
 mod execution;
 mod hooks;
@@ -17,7 +19,7 @@ pub use execution::Session;
 pub use hooks::{DriverHooks, Invocation, Operation};
 pub use journal::{Branch, ChatMessage, Durable, Journal, ModelSpan, ToolSpan};
 pub use library::Library;
-pub use session::Policy;
+pub use session::{ContextStats, Policy};
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
@@ -145,6 +147,10 @@ impl Resources {
         journal: Option<Journal>,
     ) -> Result<Option<x_kernel::Generation>> {
         let config = self.config;
+        anyhow::ensure!(
+            journal.is_some() || !config.policy.shared(),
+            "shared budget requires a per-team journal, use mount_with_journal"
+        );
         let profile_key = serde_json::to_string(&(&config.model, &config.worker))?;
         let mut models = Models::default();
         if let Some(worker) = config.worker {

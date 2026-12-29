@@ -29,6 +29,15 @@ pub struct ModelSpan {
     pub error: Option<String>,
     pub usage: x_model::Usage,
     pub summary: Option<String>,
+    /// Estimated price in millionths of a US dollar. Absent without complete rates and usage.
+    pub cost_microusd: Option<u64>,
+    /// Shared token admission limit at dispatch.
+    pub session_token_limit: Option<u64>,
+    /// Shared cost admission limit at dispatch, in microdollars.
+    pub session_cost_limit_microusd: Option<u64>,
+    /// Intact and compressed context counts for this request.
+    #[serde(default)]
+    pub context: crate::ContextStats,
 }
 
 pub(super) fn init(db: &Connection) -> Result<()> {

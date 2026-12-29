@@ -1,17 +1,30 @@
 //! Claim before dispatch, settle once, and reconstruct only complete exchanges.
+mod context;
 use super::{Journal, Site, Step, timeline};
+use crate::budget::{Quote, Spend};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{OptionalExtension, params};
-use x_model::Exchange;
+use x_model::{Exchange, Reply};
 
 impl Journal {
     // An interrupted external call has an unknown outcome. It must never
     // automatically be repeated, even if the reissued plan looks identical.
+    #[cfg(test)]
     pub(super) async fn claim(
         &self,
         s: Step,
         site: Site,
         identity: String,
+    ) -> Result<Option<String>> {
+        self.claim_with(s, site, identity, None).await
+    }
+
+    async fn claim_with(
+        &self,
+        s: Step,
+        site: Site,
+        identity: String,
+        quote: Option<Quote>,
     ) -> Result<Option<String>> {
         let slot = site.slot();
         self.with(move |db| {
@@ -29,6 +42,12 @@ impl Journal {
                     format!("unresolved external call at {s:?} {slot}, reconcile before continuing")
                 })?));
             }
+            if let Some(quote) = quote {
+                match &site {
+                    Site::Model(round) => quote.reserve(&tx, s, *round)?,
+                    Site::Tool { .. } => quote.check(&tx)?,
+                }
+            }
             tx.execute(
                 "INSERT INTO records VALUES(?,?,?,?,NULL)",
                 params![s.agent, s.turn, slot, identity],
@@ -44,7 +63,7 @@ impl Journal {
         .await
     }
 
-    async fn finish(&self, s: Step, site: Site, body: String) -> Result<()> {
+    async fn finish(&self, s: Step, site: Site, body: String, spend: Option<Spend>) -> Result<()> {
         let slot = site.slot();
         self.with(move |db| {
             let tx = db.transaction()?;
@@ -53,6 +72,9 @@ impl Journal {
                 params![body, s.agent, s.turn, slot],
             )?;
             ensure!(rows == 1, "unexpected settlement");
+            if let (Site::Model(round), Some(spend)) = (&site, spend) {
+                spend.settle(&tx, s, *round)?;
+            }
             site.end(&tx, s, "completed")?;
             tx.execute(
                 "INSERT INTO events(agent,turn,kind) VALUES(?,?,?)",
@@ -64,6 +86,39 @@ impl Journal {
         .await
     }
 
+    pub(crate) async fn check_budget(&self, quote: Quote) -> Result<()> {
+        self.with(move |db| quote.check(db)).await
+    }
+
+    // Recovery consumes the existing receipt before consulting today's
+    // remaining budget. A completed request is never charged twice.
+    pub(crate) async fn model_once(
+        &self,
+        s: Step,
+        round: usize,
+        identity: String,
+        quote: Quote,
+        work: impl Future<Output = Result<Reply>>,
+    ) -> Result<Reply> {
+        let site = Site::Model(round);
+        if let Some(saved) = self
+            .claim_with(s, site.clone(), identity, Some(quote.clone()))
+            .await?
+        {
+            return Ok(serde_json::from_str(&saved)?);
+        }
+        let result = work.await?;
+        self.finish(
+            s,
+            site,
+            serde_json::to_string(&result)?,
+            Some(quote.actual(result.tokens())),
+        )
+        .await?;
+        Ok(result)
+    }
+
+    #[cfg(test)]
     pub(crate) async fn once<T, F>(
         &self,
         s: Step,
@@ -73,9 +128,24 @@ impl Journal {
     ) -> Result<T>
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
+        F: Future<Output = Result<T>>,
+    {
+        self.tool_once(s, site, identity, None, work).await
+    }
+
+    pub(crate) async fn tool_once<T, F>(
+        &self,
+        s: Step,
+        site: Site,
+        identity: String,
+        quote: Option<Quote>,
+        work: F,
+    ) -> Result<T>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
         F: std::future::Future<Output = Result<T>>,
     {
-        if let Some(saved) = self.claim(s, site.clone(), identity).await? {
+        if let Some(saved) = self.claim_with(s, site.clone(), identity, quote).await? {
             return Ok(serde_json::from_str(&saved)?);
         }
         let result = match work.await {
@@ -89,7 +159,7 @@ impl Journal {
                 return Err(error);
             }
         };
-        self.finish(s, site, serde_json::to_string(&result)?)
+        self.finish(s, site, serde_json::to_string(&result)?, None)
             .await?;
         Ok(result)
     }
@@ -122,7 +192,12 @@ impl Journal {
 
     /// Select complete exchanges from newest to oldest. Never cut a tool
     /// request away from its corresponding result.
-    pub(crate) async fn history(&self, step: Step, limit: usize) -> Result<Vec<Exchange>> {
+    pub(crate) async fn history(
+        &self,
+        step: Step,
+        limit: usize,
+        require_latest: bool,
+    ) -> Result<Vec<Exchange>> {
         self.with(move |db| {
             let mut stmt = db.prepare(
                 "SELECT body FROM records WHERE agent=? AND turn<? AND slot='exchange'
@@ -133,10 +208,10 @@ impl Journal {
             let rows = stmt.query_map(params![step.agent, step.turn], |r| r.get::<_, String>(0))?;
             for row in rows {
                 let raw = row?;
-                if raw.len() > budget {
+                if raw.len() > budget && (!require_latest || !out.is_empty()) {
                     break;
                 }
-                budget -= raw.len();
+                budget = budget.saturating_sub(raw.len());
                 out.push(serde_json::from_str(&raw)?);
             }
             out.reverse();
